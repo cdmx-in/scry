@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 446" role="img" aria-labelledby="t">
+<title id="t">Illustration of one planned browse call: four steps go in (open, two fills, click) and one compact page comes back, with controls marked by numbers.</title>
+<style>
+  text{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace;font-size:16px;fill:#e6edf3}
+  .m{fill:#8b949e}.v{fill:#d2a8ff;font-weight:700}.s{fill:#7ee787}.r{fill:#79c0ff;font-weight:700}.w{fill:#e3b341}
+  .a{animation:a 12s infinite}.b{animation:b 12s infinite}.c{animation:c 12s infinite}.d{animation:d 12s infinite}.e{animation:e 12s infinite}.f{animation:f 12s infinite}
+  @keyframes a{0%,3%{opacity:0}5%,96%{opacity:1}100%{opacity:0}}
+  @keyframes b{0%,10%{opacity:0}12%,96%{opacity:1}100%{opacity:0}}
+  @keyframes c{0%,17%{opacity:0}19%,96%{opacity:1}100%{opacity:0}}
+  @keyframes d{0%,24%{opacity:0}26%,96%{opacity:1}100%{opacity:0}}
+  @keyframes e{0%,40%{opacity:0}43%,96%{opacity:1}100%{opacity:0}}
+  @keyframes f{0%,48%{opacity:0}53%,96%{opacity:1}100%{opacity:0}}
+  @media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+<rect width="880" height="446" rx="16" fill="#0d1117"/>
+<circle cx="28" cy="26" r="6" fill="#ff5f57"/><circle cx="48" cy="26" r="6" fill="#febc2e"/><circle cx="68" cy="26" r="6" fill="#28c840"/>
+<text x="852" y="31" text-anchor="end" class="m">one call · illustration of the planned output</text>
+<path d="M0 50h880" stroke="#30363d"/>
+
+<text x="32" y="84" class="m">agent → scry</text>
+<g class="a"><text x="52" y="114" class="v">open</text><text x="128" y="114">https://shop.example/login</text></g>
+<g class="b"><text x="52" y="140" class="v">fill</text><text x="128" y="140" class="s">"Email"</text><text x="268" y="140" class="s">"a@b.c"</text></g>
+<g class="c"><text x="52" y="166" class="v">fill</text><text x="128" y="166" class="s">"Password"</text><text x="268" y="166" class="s">"••••••••"</text></g>
+<g class="d"><text x="52" y="192" class="v">click</text><text x="128" y="192" class="s">"Sign in"</text></g>
+
+<text x="32" y="234" class="m">scry → agent</text>
+<g class="e"><text x="52" y="264" class="m">200 · https://shop.example/login · js: not run</text><text x="52" y="292" class="w">┌ page text, untrusted · 7f3a9c</text></g>
+<g class="f">
+  <text x="52" y="320" class="m">redirected to https://shop.example/account</text>
+  <text x="52" y="346">Account</text>
+  <text x="52" y="372">Orders<tspan class="r">{3}</tspan><tspan dx="24">Addresses</tspan><tspan class="r">{4}</tspan><tspan dx="24">Sign out</tspan><tspan class="r">{5}</tspan></text>
+  <text x="52" y="398">2 orders this month. Newest: #1042, shipped.</text>
+  <text x="52" y="426" class="w">└ end 7f3a9c</text>
+</g>
+</svg>

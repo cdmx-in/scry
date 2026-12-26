@@ -1,0 +1,621 @@
+//! Scry, first slice: fetch one page over HTTP and print its text, with links numbered.
+//!
+//! `scry [--allow-private] [--links] http://host[:port]/path`
+//!
+//! Not here yet: HTTPS, gzip, chunked replies, cookies, forms, clicking, and a real HTML parser.
+
+#![dialect(Rust)]
+
+use std::fs::File;
+use std::io::{self, Read, Write};
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
+use std::time::{Duration, Instant};
+
+const MAX_REPLY: usize = 4 << 20;
+const MAX_HEADERS: usize = 64 << 10;
+const MAX_TEXT: usize = 4000;
+const MAX_LINK_LIST: usize = 4000;
+const MAX_URL: usize = 2048;
+/// How much of a server's own words an error message repeats.
+const MAX_QUOTE: usize = 200;
+const MAX_REDIRECTS: u32 = 5;
+/// The longest wait for one connection or read, and for everything together.
+const STEP_SECS: u64 = 10;
+const TOTAL_SECS: u64 = 30;
+
+struct Page {
+    status: u32,
+    /// Where the page came from in the end, which a server may have chosen.
+    url: String,
+    html: String,
+    /// The server sent less than it promised, or more than `MAX_REPLY`.
+    cut: bool,
+}
+
+struct View {
+    text: String,
+    links: Vec<String>,
+    has_script: bool,
+}
+
+/// Only addresses on the public internet. Anything else could reach this machine or its network.
+fn is_public(ip: IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(v4) => {
+            let [first, second, third, _] = v4.octets();
+            !(v4.is_private()
+                || v4.is_loopback()
+                || v4.is_link_local()
+                || v4.is_broadcast()
+                || first == 0
+                || first >= 224
+                || (first == 100 && second & 0xc0 == 64)
+                || (first == 192 && second == 0 && third == 0)
+                || (first == 198 && second & 0xfe == 18)
+                // Documentation and relay ranges.
+                || matches!([first, second, third], [192, 0, 2] | [198, 51, 100] | [203, 0, 113] | [192, 88, 99])
+                // Azure's address for its own services inside a virtual machine.
+                || v4.octets() == [168, 63, 129, 16])
+        }
+        // Global unicast, without the ranges in it that carry an IPv4 address inside (6to4, Teredo)
+        // or are kept for documentation.
+        IpAddr::V6(v6) => {
+            let [a, b, ..] = v6.segments();
+            a & 0xe000 == 0x2000
+                && a != 0x2002
+                && !(a == 0x2001 && (b < 0x200 || b == 0xdb8))
+                && !(a == 0x3fff && b < 0x1000)
+        }
+    }
+}
+
+/// Splits `http://host[:port]/path` into `host:port` and `/path`.
+fn split_url(url: &str) -> Result<(String, String), String> {
+    if url.len() > MAX_URL {
+        return Err("the URL is too long".to_string());
+    }
+    if !url.chars().all(|c| c.is_ascii_graphic()) {
+        return Err("the URL has spaces, control characters or non-ASCII characters".to_string());
+    }
+    let Some(rest) = url.strip_prefix("http://") else {
+        return Err("only http:// URLs work so far".to_string());
+    };
+    let rest = rest.split('#').next().unwrap_or("");
+    let end = rest.find(|c| c == '/' || c == '?').unwrap_or(rest.len());
+    let (host, path) = rest.split_at(end);
+    if host.is_empty() || host.contains('@') {
+        return Err("the URL needs a plain host".to_string());
+    }
+    let has_port = match host.rfind(']') {
+        Some(at) => host[at..].contains(':'),
+        None => host.contains(':'),
+    };
+    let authority = if has_port { host.to_string() } else { format!("{host}:80") };
+    let path = if path.starts_with('/') { path.to_string() } else { format!("/{path}") };
+    Ok((authority, path))
+}
+
+/// How long the next step may take.
+fn time_left(started: Instant) -> Result<Duration, String> {
+    match Duration::from_secs(TOTAL_SECS).checked_sub(started.elapsed()) {
+        Some(left) if left.as_millis() > 0 => Ok(left.min(Duration::from_secs(STEP_SECS))),
+        _ => Err("the server is too slow".to_string()),
+    }
+}
+
+/// An address of this very machine, however public it looks. It is one if a socket can be opened on
+/// it. Where the kernel lets any address be bound, everything is refused, which is the safe side.
+fn is_own(ip: IpAddr) -> bool {
+    TcpListener::bind((ip, 0)).is_ok()
+}
+
+/// Resolves the host, then connects to an address that was checked, never looking the name up again.
+/// A server chose the host if `redirected`, so it is not repeated outside what `quoted` allows.
+fn connect(authority: &str, allow_private: bool, redirected: bool, started: Instant) -> Result<TcpStream, String> {
+    let found = authority.to_socket_addrs().map_err(|e| format!("cannot resolve {}: {e}", quoted(authority)))?;
+    // No hint after a redirect, which would invite typing the server's address with the flag.
+    let refused = if redirected {
+        "the page redirects to a private address".to_string()
+    } else {
+        format!("{} is a private address (use --allow-private)", quoted(authority))
+    };
+    let mut failure = refused.clone();
+    for address in found {
+        if !allow_private && (!is_public(address.ip()) || is_own(address.ip())) {
+            continue;
+        }
+        match TcpStream::connect_timeout(&address, time_left(started)?) {
+            Ok(stream) => return Ok(stream),
+            Err(e) => failure = format!("cannot connect: {e}"),
+        }
+    }
+    Err(failure)
+}
+
+fn header<'a>(head: &'a str, name: &str) -> Option<&'a str> {
+    head.lines().skip(1).find_map(|line| {
+        let (key, value) = line.split_once(':')?;
+        key.eq_ignore_ascii_case(name).then(|| value.trim())
+    })
+}
+
+struct Reply {
+    head: String,
+    body: Vec<u8>,
+    cut: bool,
+}
+
+fn read_reply(stream: &mut TcpStream, started: Instant) -> Result<Reply, String> {
+    let mut reply = Vec::new();
+    let mut chunk = [0; 16384];
+    // Where the body starts, and where it ends if the server said.
+    let mut body_at = None;
+    let mut end = None;
+    let mut cut = false;
+    loop {
+        if reply.len() >= MAX_REPLY {
+            cut = true;
+            break;
+        }
+        let read = time_left(started).and_then(|left| {
+            stream.set_read_timeout(Some(left)).map_err(|e| e.to_string())?;
+            stream.read(&mut chunk).map_err(|e| format!("cannot read: {e}"))
+        });
+        let count = match read {
+            Ok(count) => count,
+            // Part of a page is worth showing, as long as it is marked.
+            Err(_) if body_at.is_some() => {
+                cut = true;
+                break;
+            }
+            Err(e) => return Err(e),
+        };
+        if count == 0 {
+            break;
+        }
+        reply.extend_from_slice(&chunk[..count]);
+        if body_at.is_none() {
+            if let Some(at) = reply.windows(4).position(|w| w == b"\r\n\r\n") {
+                body_at = Some(at + 4);
+                let head = String::from_utf8_lossy(&reply[..at]).into_owned();
+                let length = header(&head, "content-length").and_then(|v| v.parse::<usize>().ok());
+                end = length.map(|length| length.saturating_add(at + 4));
+            } else if reply.len() > MAX_HEADERS {
+                return Err("the reply's headers are too long".to_string());
+            }
+        }
+        if end.is_some_and(|end| reply.len() >= end) {
+            break;
+        }
+    }
+    let Some(body_at) = body_at else {
+        return Err("the reply is not HTTP".to_string());
+    };
+    if let Some(end) = end {
+        cut |= reply.len() < end;
+        reply.truncate(end);
+    }
+    let body = reply.split_off(body_at);
+    let head = String::from_utf8_lossy(&reply).into_owned();
+    Ok(Reply { head, body, cut })
+}
+
+/// Spaces and non-ASCII as `%XX`, and tabs and line breaks dropped, as browsers do.
+fn escape(url: &str) -> String {
+    let mut out = String::new();
+    for byte in url.bytes().filter(|b| !matches!(b, b'\t' | b'\n' | b'\r')) {
+        // Braces too, so that a link cannot look like a link number.
+        if byte.is_ascii_graphic() && byte != b'{' && byte != b'}' {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// `link` as a whole URL, seen from the page at `base`. Other schemes are left as they are.
+fn resolve(base: &str, link: &str) -> String {
+    let scheme_end = link.find(':').filter(|&at| !link[..at].contains(['/', '?', '#']));
+    if scheme_end.is_some() {
+        return link.to_string();
+    }
+    if link.starts_with("//") {
+        return format!("http:{link}");
+    }
+    let after = base.strip_prefix("http://").unwrap_or(base);
+    let after = after.split(['?', '#']).next().unwrap_or("");
+    let (host, path) = after.split_at(after.find('/').unwrap_or(after.len()));
+    // Without this a link would be glued onto the host, and could name another one.
+    let path = if path.is_empty() { "/" } else { path };
+    if link.starts_with('/') {
+        return format!("http://{host}{link}");
+    }
+    if link.is_empty() || link.starts_with('#') {
+        return base.to_string();
+    }
+    if link.starts_with('?') {
+        return format!("http://{host}{path}{link}");
+    }
+    let (relative, tail) = link.split_at(link.find(['?', '#']).unwrap_or(link.len()));
+    let mut parts: Vec<&str> = path.split('/').collect();
+    parts.pop();
+    let mut ends_in_folder = false;
+    for part in relative.split('/') {
+        ends_in_folder = matches!(part, "" | "." | "..");
+        match part {
+            "." | "" => {}
+            ".." => {
+                if parts.len() > 1 {
+                    parts.pop();
+                }
+            }
+            part => parts.push(part),
+        }
+    }
+    if parts.is_empty() {
+        parts.push("");
+    }
+    let slash = if ends_in_folder || parts.len() == 1 { "/" } else { "" };
+    format!("http://{host}{}{slash}{tail}", parts.join("/"))
+}
+
+/// Text that a server chose, made safe to put in a message.
+fn quoted(text: &str) -> String {
+    escape(text).chars().take(MAX_QUOTE).collect()
+}
+
+fn fetch(start: &str, allow_private: bool) -> Result<Page, String> {
+    let started = Instant::now();
+    let mut url = start.to_string();
+    let mut allow_private = allow_private;
+    for _ in 0..=MAX_REDIRECTS {
+        let (authority, path) = split_url(&url)?;
+        let mut stream = connect(&authority, allow_private, url != start, started)?;
+        // --allow-private is for the address that was typed. A public server cannot send us inside.
+        allow_private &= !is_public(stream.peer_addr().map_err(|e| e.to_string())?.ip());
+        // HTTP/1.0, so the server cannot send the body in chunks.
+        let request = format!(
+            "GET {path} HTTP/1.0\r\nHost: {authority}\r\nUser-Agent: scry/0.1\r\nAccept: text/html\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"
+        );
+        stream.set_write_timeout(Some(time_left(started)?)).map_err(|e| e.to_string())?;
+        stream.write_all(request.as_bytes()).map_err(|e| format!("cannot send: {e}"))?;
+        let reply = read_reply(&mut stream, started)?;
+        let head = reply.head.as_str();
+        if !head.starts_with("HTTP/") {
+            return Err("the reply is not HTTP".to_string());
+        }
+        let status = head.split_whitespace().nth(1).and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
+        if matches!(status, 301 | 302 | 303 | 307 | 308) {
+            let Some(next) = header(head, "location") else {
+                return Err("a redirect without a location".to_string());
+            };
+            let next = escape(&resolve(&url, next));
+            if next.starts_with("https:") {
+                return Err(format!("the page redirects to {}, which needs HTTPS (not supported yet)", quoted(&next)));
+            }
+            if next.len() > MAX_URL {
+                return Err("the page redirects to a URL that is too long".to_string());
+            }
+            url = next;
+            continue;
+        }
+        if header(head, "transfer-encoding").is_some_and(|coding| !coding.eq_ignore_ascii_case("identity")) {
+            return Err("the page is sent in chunks, which is not supported yet".to_string());
+        }
+        if let Some(coding) = header(head, "content-encoding") {
+            if !coding.eq_ignore_ascii_case("identity") {
+                return Err(format!("the page is compressed ({}), which is not supported yet", quoted(coding)));
+            }
+        }
+        if let Some(kind) = header(head, "content-type") {
+            if !is_text(kind) {
+                return Err(format!("not a text page ({})", quoted(kind)));
+            }
+        }
+        if reply.body.contains(&0) {
+            return Err("not a text page (it holds binary data)".to_string());
+        }
+        let html = String::from_utf8_lossy(&reply.body).into_owned();
+        return Ok(Page { status, url, html, cut: reply.cut });
+    }
+    Err("too many redirects".to_string())
+}
+
+/// Where the tag that opens at `html[0]` ends, skipping any `>` inside a quoted value. A quote
+/// opens a value only right after the `=`, so a stray one cannot swallow the page.
+fn tag_end(html: &str) -> usize {
+    let mut quote = None;
+    // Whether an `=` was just read, or an unquoted value is being read.
+    let mut after_equals = false;
+    let mut unquoted = false;
+    for (at, c) in html.char_indices() {
+        if let Some(q) = quote {
+            if c == q {
+                quote = None;
+            }
+            continue;
+        }
+        if c == '>' {
+            return at + 1;
+        }
+        if unquoted {
+            unquoted = !c.is_ascii_whitespace();
+        } else if after_equals {
+            if c == '"' || c == '\'' {
+                quote = Some(c);
+                after_equals = false;
+            } else if !c.is_ascii_whitespace() {
+                unquoted = true;
+                after_equals = false;
+            }
+        } else {
+            after_equals = c == '=';
+        }
+    }
+    html.len()
+}
+
+/// Whether a reply of this Content-Type is text.
+fn is_text(kind: &str) -> bool {
+    let kind = kind.to_ascii_lowercase();
+    let kind = kind.split(';').next().unwrap_or("").trim();
+    kind.starts_with("text/")
+        || ["/html", "/xml", "+xml", "/json", "+json"].iter().any(|ending| kind.ends_with(ending))
+}
+
+fn entity(name: &str) -> Option<char> {
+    match name {
+        "amp" => Some('&'),
+        "lt" => Some('<'),
+        "gt" => Some('>'),
+        "quot" => Some('"'),
+        "apos" => Some('\''),
+        "nbsp" => Some(' '),
+        _ => {
+            let number = name.strip_prefix('#')?;
+            let code = match number.strip_prefix('x').or_else(|| number.strip_prefix('X')) {
+                Some(hex) => u32::from_str_radix(hex, 16),
+                None => number.parse::<u32>(),
+            };
+            char::from_u32(code.ok()?)
+        }
+    }
+}
+
+fn decode(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let semicolon = rest.char_indices().take(12).find(|&(_, c)| c == ';');
+        match semicolon.and_then(|(end, _)| Some((entity(&rest[1..end])?, end))) {
+            Some((c, end)) => {
+                out.push(c);
+                rest = &rest[end + 1..];
+            }
+            None => {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The value of the tag's attribute `name`, reading one attribute after another, so that nothing
+/// inside another attribute's value is taken for it.
+fn attribute(tag: &str, name: &str) -> Option<String> {
+    let space = |c: char| c.is_ascii_whitespace() || c == '/';
+    let tag = tag.strip_suffix('>').unwrap_or(tag);
+    let mut rest = &tag[tag.find(space)?..];
+    loop {
+        rest = rest.trim_start_matches(space);
+        if rest.is_empty() {
+            return None;
+        }
+        let end = rest.char_indices().skip(1).find(|&(_, c)| space(c) || c == '=').map_or(rest.len(), |(at, _)| at);
+        let (key, after) = rest.split_at(end);
+        rest = after.trim_start();
+        let mut value = "";
+        if let Some(after) = rest.strip_prefix('=') {
+            let after = after.trim_start();
+            (value, rest) = match after.chars().next() {
+                Some(q @ ('"' | '\'')) => after[1..].split_once(q).unwrap_or((&after[1..], "")),
+                _ => after.split_at(after.find(|c: char| c.is_ascii_whitespace()).unwrap_or(after.len())),
+            };
+        }
+        if key.eq_ignore_ascii_case(name) {
+            return Some(decode(value));
+        }
+    }
+}
+
+/// Characters that are not seen but are read, which can hide instructions in a page.
+fn is_hidden(c: char) -> bool {
+    // The joiners U+200C and U+200D stay, as some scripts and emoji need them.
+    matches!(c,
+        '\u{ad}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}'
+        | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}' | '\u{e0100}'..='\u{e01ef}')
+}
+
+/// Adds page text: entities decoded, spaces collapsed, control and hidden characters dropped, and
+/// braces replaced, so that a page cannot fake a link number.
+fn push_text(out: &mut String, text: &str) {
+    for c in decode(text).chars() {
+        if c.is_whitespace() {
+            if !out.is_empty() && !out.ends_with(' ') && !out.ends_with('\n') {
+                out.push(' ');
+            }
+        } else if !c.is_control() && !is_hidden(c) {
+            out.push(match c {
+                '{' => '(',
+                '}' => ')',
+                c => c,
+            });
+        }
+    }
+}
+
+fn break_line(out: &mut String) {
+    while out.ends_with(' ') {
+        out.pop();
+    }
+    if !out.is_empty() && !out.ends_with('\n') {
+        out.push('\n');
+    }
+}
+
+/// Marks the end of the link that is open, if one is.
+fn close_link(text: &mut String, open: &mut Option<usize>) {
+    if let Some(number) = open.take() {
+        text.push_str(&format!("{{{number}}}"));
+    }
+}
+
+fn render(html: &str) -> View {
+    let mut view = View { text: String::new(), links: Vec::new(), has_script: false };
+    let lower = html.to_ascii_lowercase();
+    let mut open_link = None;
+    let mut at = 0;
+    while at < html.len() {
+        let Some(found) = html[at..].find('<') else {
+            push_text(&mut view.text, &html[at..]);
+            break;
+        };
+        push_text(&mut view.text, &html[at..at + found]);
+        at += found;
+        let opens_tag = html[at + 1..].starts_with(|c: char| c.is_ascii_alphabetic() || matches!(c, '/' | '!' | '?'));
+        if !opens_tag {
+            push_text(&mut view.text, "<");
+            at += 1;
+            continue;
+        }
+        if html[at..].starts_with("<!--") {
+            at = html[at..].find("-->").map_or(html.len(), |end| at + end + 3);
+            continue;
+        }
+        let tag = &html[at..at + tag_end(&html[at..])];
+        at += tag.len();
+        let closing = tag.starts_with("</");
+        let name: String = tag[if closing { 2 } else { 1 }..]
+            .chars()
+            .take_while(|&c| !c.is_ascii_whitespace() && c != '/' && c != '>')
+            .collect::<String>()
+            .to_ascii_lowercase();
+        match name.as_str() {
+            "script" | "style" if !closing => {
+                view.has_script |= name == "script";
+                at = lower[at..].find(&format!("</{name}")).map_or(html.len(), |end| at + end);
+            }
+            "a" if !closing => {
+                close_link(&mut view.text, &mut open_link);
+                if let Some(href) = attribute(tag, "href") {
+                    view.links.push(href);
+                    open_link = Some(view.links.len());
+                }
+            }
+            "a" => close_link(&mut view.text, &mut open_link),
+            "td" | "th" => push_text(&mut view.text, " "),
+            "p" | "div" | "br" | "li" | "ul" | "ol" | "tr" | "table" | "title" | "h1" | "h2" | "h3"
+            | "h4" | "h5" | "h6" | "section" | "article" | "header" | "footer" | "nav" | "form" | "main"
+            | "aside" | "dt" | "dd" | "pre" | "blockquote" => break_line(&mut view.text),
+            _ => {}
+        }
+    }
+    close_link(&mut view.text, &mut open_link);
+    view
+}
+
+/// A mark that the page cannot guess, to fence its text.
+fn nonce() -> io::Result<String> {
+    let mut bytes = [0; 8];
+    File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    Ok(format!("{:016x}", u64::from_le_bytes(bytes)))
+}
+
+/// What is printed. Its length is bounded, whatever the page holds.
+fn report(asked: &str, page: &Page, view: &View, mark: &str, show_links: bool) -> String {
+    let full = view.text.trim_end();
+    let text: String = full.chars().take(MAX_TEXT).collect();
+    let more = full.chars().count() - text.chars().count();
+
+    let script_note = if view.has_script { " · js: not run" } else { "" };
+    // Only what the caller typed goes outside the fence.
+    let mut out = format!("{} {asked}{script_note}\n--- page text, untrusted · {mark}\n", page.status);
+    if page.url != asked {
+        out.push_str(&format!("redirected to {}\n", page.url.split('#').next().unwrap_or("")));
+    }
+    out.push_str(&format!("{text}\n"));
+    if more > 0 {
+        out.push_str(&format!("... {more} more characters\n"));
+    }
+    if page.cut {
+        out.push_str("... the reply was cut short, so the page is incomplete\n");
+    }
+    if show_links {
+        // Only the links whose number is shown. Each "{" in the text is one of ours.
+        let shown = text.matches('{').count();
+        let mut listed = 0;
+        for (index, link) in view.links.iter().take(shown).enumerate() {
+            let link = escape(&resolve(&page.url, link.trim()));
+            let line = if link.len() > MAX_URL {
+                format!("{{{}}} (a URL of {} characters, left out)\n", index + 1, link.len())
+            } else {
+                format!("{{{}}} {link}\n", index + 1)
+            };
+            if listed + line.len() > MAX_LINK_LIST {
+                out.push_str(&format!("... {} more links\n", view.links.len() - index));
+                break;
+            }
+            listed += line.len();
+            out.push_str(&line);
+        }
+    }
+    out.push_str(&format!("--- end {mark}\n"));
+    out
+}
+
+fn run() -> Result<(), String> {
+    let usage = "usage: scry [--allow-private] [--links] http://host/path";
+    let mut allow_private = false;
+    let mut show_links = false;
+    let mut url = None;
+    for argument in std::env::args_os().skip(1) {
+        let argument = argument.into_string().map_err(|_| "an argument is not UTF-8".to_string())?;
+        match argument.as_str() {
+            // Nothing may follow the URL, so that text split into words cannot add a flag.
+            _ if url.is_some() => return Err(usage.to_string()),
+            "--allow-private" => allow_private = true,
+            "--links" => show_links = true,
+            _ if argument.starts_with('-') => return Err(usage.to_string()),
+            _ => url = Some(argument),
+        }
+    }
+    let Some(url) = url else {
+        return Err(usage.to_string());
+    };
+
+    let page = fetch(&url, allow_private)?;
+    let view = render(&page.html);
+    let mark = nonce().map_err(|e| format!("no random mark: {e}"))?;
+    let out = report(&url, &page, &view, &mark, show_links);
+    // A reader that has seen enough may close the pipe, and that is fine.
+    match io::stdout().write_all(out.as_bytes()).and_then(|()| io::stdout().flush()) {
+        Err(e) if e.kind() != io::ErrorKind::BrokenPipe => Err(format!("cannot write: {e}")),
+        _ => Ok(()),
+    }
+}
+
+fn main() -> u8 {
+    match run() {
+        Ok(()) => 0,
+        Err(message) => {
+            // Not eprintln!, which panics if stderr cannot be written.
+            let _ = writeln!(io::stderr(), "scry: {message}");
+            1
+        }
+    }
+}
