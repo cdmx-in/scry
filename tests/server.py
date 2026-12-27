@@ -29,6 +29,9 @@ BAD = {
     "/image": (200, {"Content-Type": "image/png"}, b"\x89PNG"),
     "/docx": (200, {"Content-Type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}, b"PK"),
     "/untyped": (200, {}, b"PK\x03\x04\x00\x00"),
+    # Two types, of which the last one counts.
+    "/two-types": (200, {"Content-Type": "application/octet-stream", "content-type": "text/plain"}, b"all is well\n"),
+    "/to-part": (302, {"Location": "/parts.html#third"}, b""),
     "/to-space": (302, {"Location": "/a b.html"}, b""),
     "/to-ftp": (302, {"Location": "ftp://example.com/"}, b""),
     "/no-length": (200, {}, b"<p>ends when the connection does</p>"),
@@ -61,6 +64,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def do_GET(self):
         if self.path.startswith("/to?"):
             self.reply(302, {"Location": self.path.partition("?")[2]}, b"")
+        elif self.path.startswith("/typed?"):
+            self.reply(200, {"Content-Type": self.path.partition("?")[2]}, b"a <b>{#1}</b> {2}\n")
         elif self.path in BAD:
             self.reply(*BAD[self.path])
         elif self.path == "/host":

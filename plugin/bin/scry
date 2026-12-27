@@ -5,7 +5,7 @@ set -euo pipefail
 
 [ -n "${SCRY_BINARY:-}" ] && exec "$SCRY_BINARY" "$@"
 
-version=0.1.0
+version=0.2.0
 url=https://github.com/cdmx-in/scry/releases/download/v$version/scry-x86_64-linux
 die() { echo "scry: $*" >&2; exit 1; }
 
