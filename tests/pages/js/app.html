@@ -1,0 +1,13 @@
+<!doctype html><html><head><title>Loading</title>
+<script type="importmap">{"imports": {"prices": "./price.mjs", "lib/": "./"}}</script>
+<script defer src="app.js"></script></head>
+<body><div id="root">Please wait</div><p id="price"></p><p id="when"></p><p id="shadow"></p>
+<script type="module">
+  import { price } from 'prices';
+  import * as same from 'lib/price.mjs';
+  document.getElementById('price').textContent = `Plums cost ${price}, ${same.price === price}`;
+</script>
+<script>
+  setTimeout(() => { when.textContent = 'after five seconds'; }, 5000);
+  shadow.attachShadow({ mode: 'closed' }).innerHTML = '<b>inside a component</b>';
+</script></body></html>

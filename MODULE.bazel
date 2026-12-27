@@ -49,18 +49,23 @@ register_toolchains(
     dev_dependency = True,
 )
 
-# The Rust crates that tls/ uses, at the versions in Cargo.lock.
+# The Rust crates that tls/ and js/ use, at the versions in Cargo.lock.
 crate = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate")
 # Keeps the build folder's path out of the program.
 crate.annotation(
     build_script_env = {"CFLAGS": "-ffile-prefix-map=$${pwd}=."},
     crate = "ring",
 )
+crate.annotation(
+    build_script_env = {"CFLAGS": "-ffile-prefix-map=$${pwd}=."},
+    crate = "rquickjs-sys",
+)
 crate.from_cargo(
     name = "crates",
     cargo_lockfile = "//:Cargo.lock",
     manifests = [
         "//:Cargo.toml",
+        "//js:Cargo.toml",
         "//tls:Cargo.toml",
     ],
 )

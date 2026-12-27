@@ -2,13 +2,18 @@ load("@rattle//bazel:rules.bzl", "rattle_binary")
 
 rattle_binary(
     name = "scry",
-    # What the proof check takes on trust: the calls into the TLS crate, and that crate.
+    # What the proof check takes on trust: the calls into the TLS crate and the script engine, and both.
     axioms = [
         "scry::conn::tls::*",
         "scry_tls",
+        "scry::js::engine::*",
+        "scry_js",
     ],
     # Room on the stack for the certificate checks.
     foreign_stack = 1 << 20,
-    rust_deps = ["//tls:scry_tls"],
+    rust_deps = [
+        "//js:scry_js",
+        "//tls:scry_tls",
+    ],
     deps = ["@rattle//library/std"],
 )

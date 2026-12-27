@@ -1,0 +1,14 @@
+{
+  "name": "scry-dom",
+  "private": true,
+  "description": "What bundle.sh packs into bundle.js: linkedom, parse5, and the parts of a browser around it",
+  "license": "Apache-2.0",
+  "type": "module",
+  "dependencies": {
+    "linkedom": "0.18.15",
+    "parse5": "8.1.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

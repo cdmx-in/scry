@@ -11,7 +11,7 @@
     {
       "name": "scry",
       "source": "./plugin",
-      "description": "Read a web page's text and follow its links, without a browser. Linux x86_64 only."
+      "description": "Read a web page's text and follow its links, without a browser. For x86_64 Linux and Windows."
     }
   ]
 }

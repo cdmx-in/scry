@@ -5,7 +5,7 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'   # Windows PowerShell 5.1 downloads very slowly with it on.
 function Die($why) { [Console]::Error.WriteLine("scry: $why"); exit 1 }
 
-$version = '0.2.1'
+$version = '0.3.0'
 $name = 'scry-x86_64-windows.exe'
 $url = "https://github.com/cdmx-in/scry/releases/download/v$version/$name"
 
@@ -41,6 +41,8 @@ $line = @($args | ForEach-Object { '"' + ("$_" -replace '(\\*)"', '$1$1\"' -repl
 $utf8 = [Text.UTF8Encoding]::new($false)
 $start = [Diagnostics.ProcessStartInfo]::new($exe, $line)
 $start.UseShellExecute = $false
+# PowerShell does not take the process along when it changes folder, and a certificate file may be named from there.
+$start.WorkingDirectory = (Get-Location -PSProvider FileSystem).ProviderPath
 $start.RedirectStandardOutput = $start.RedirectStandardError = $true
 $start.StandardOutputEncoding = $start.StandardErrorEncoding = $utf8
 # A new file may be in use for a moment, by a virus scanner or by another first run.

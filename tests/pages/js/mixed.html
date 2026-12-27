@@ -1,0 +1,3 @@
+<!doctype html><title>Mixed</title><p id="out">no script ran</p>
+<script>document.write(`<script src="${location.search.slice(1)}/js/mixed.js"></` + 'script>');</script>
+<script>if (typeof loaded === 'string') out.textContent += ', and the next script sees that';</script>

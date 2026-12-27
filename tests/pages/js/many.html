@@ -1,0 +1,2 @@
+<!doctype html><title>Many</title><p id="out"></p>
+<script>(async () => { let got = 0; for (let n = 0; n < 310; n++) await fetch(`/one-of-many?${n}`).then(() => got++, () => {}); out.textContent = `${got} answers`; })();</script>

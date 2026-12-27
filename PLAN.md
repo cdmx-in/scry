@@ -82,7 +82,7 @@ Use a separate repo that points at Rattle with `local_path_override`, as `R/ratt
 
 **v1 scope:** GET/POST, redirects, gzip, cookies, UTF-8 and Windows-1252, links, forms, compact text.
 
-**Left out of v1:** JavaScript, CDP, CSS and layout, screenshots, PDF, HTTP/2, brotli, tabs, proxies, stealth.
+**Left out of v1:** JavaScript (since added: see below), CDP, CSS and layout, screenshots, PDF, HTTP/2, brotli, tabs, proxies, stealth.
 - CDP is not needed. Puppeteer/Playwright compatibility adds round trips and serves neither goal.
 - When a page has scripts and almost no text, output says `js: not run`, so an empty SPA never looks like success.
 
@@ -154,7 +154,7 @@ After M0, run the baseline and spikes first. S4 comes early because it decides w
 
 ## Trade-offs still open
 
-- v1 has no JavaScript. If JavaScript turns out to be mandatory, S4 decides the whole project.
+- v1 was to have no JavaScript. `--js` has since come early, by another way than M7: QuickJS-ng over linkedom, in a jailed process with no network, for one page per call and only when asked. If JavaScript turns out to be mandatory, S4 decides the whole project.
 - JavaScript-heavy pages could be handed off to Obscura.
 - If only speed and tokens mattered, adding this interface and a no-V8 path to Obscura would be far less work than building in Rattle.
 

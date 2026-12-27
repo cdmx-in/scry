@@ -9,6 +9,7 @@ on:
       - .gitattributes
       - .github/workflows/windows.yml
       - Cargo.*
+      - js/**
       - plugin/**
       - src/**
       - tests/**
@@ -68,6 +69,8 @@ jobs:
       # Among these: Scry must refuse this machine's own address and its neighbours', however public they
       # look. If that fails on Windows, do not release for it. A page that really is public must be read.
       - name: Test the program
+        env:
+          SCRY_TEST_STORE: 1
         run: |
           tests/test.sh out/scry-x86_64-windows.exe 2>&1 | tee test.log
           if grep '^skip' test.log; then echo "every check has to run here"; exit 1; fi
@@ -112,6 +115,35 @@ jobs:
           diff -r --exclude=.in_use plugin "$INSTALLED"
           tests/plugin.sh out/scry-x86_64-windows.exe "$INSTALLED" 2>&1 | tee plugin.log
           if grep '^skip' plugin.log; then echo "every shell has to be tried here"; exit 1; fi
+
+      # Windows asks its user whether to let others in to a program that listens, and adds rules for it to
+      # the firewall. It adds them here too, where nobody answers.
+      - name: Windows Firewall does not take Scry for a server
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          Set-NetFirewallProfile -All -Enabled True -NotifyOnListen True -DefaultInboundAction Block
+          $card = (Get-NetRoute -DestinationPrefix 0.0.0.0/0 | Select-Object -First 1).ifIndex
+          $own = '2606:2800:220:2::34'
+          $null = New-NetIPAddress -InterfaceIndex $card -IPAddress $own -PrefixLength 64
+          foreach ($try in 1..30) { if ((Get-NetIPAddress -IPAddress $own).AddressState -eq 'Preferred') { break }; Start-Sleep 1 }
+
+          Copy-Item out/scry-x86_64-windows.exe scry-alone.exe
+          $refused = ./scry-alone.exe "http://[$own]/" 2>&1
+          if ("$refused" -notmatch 'private address') { throw "its own address: $refused" }
+          $public = ./scry-alone.exe https://example.com/
+          if ("$public" -notmatch 'Example Domain') { throw "a public page: $public" }
+
+          # Once the rules for a program that does listen are there, those for Scry would be too.
+          'fn main() { std::net::TcpListener::bind(std::env::args().nth(1).unwrap()).unwrap(); }' | Set-Content listener.rs
+          rustc listener.rs
+          ./listener.exe "[$own]:0"
+          function Rules($name) { @(Get-NetFirewallApplicationFilter | Where-Object Program -like "*\$name.exe").Count }
+          foreach ($try in 1..30) { if (Rules listener) { break }; Start-Sleep 1 }
+          "rules for a listener: $(Rules listener), for Scry: $(Rules scry-alone)"
+          if (-not (Rules listener)) { throw 'the firewall did not notice a listener, so this shows nothing' }
+          if (Rules scry-alone) { throw 'the firewall takes Scry for a server' }
+          exit 0
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:

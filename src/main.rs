@@ -1,13 +1,16 @@
 //! Scry: fetch one page over HTTP or HTTPS and print its text, with links numbered.
 //!
-//! `scry [--allow-private] [--links] [--from N] [--max N] [--find TEXT] [--ca-file PEM] URL`
+//! `scry [--js] [--allow-private] [--links] [--from N] [--max N] [--find TEXT] [--ca-file PEM] URL`
 //!
 //! Not here yet: gzip, cookies, forms, clicking, and a real HTML parser.
 
 mod conn;
+#[cfg(target_os = "linux")]
+mod js;
 
+use std::env::VarError;
 use std::io::{self, Write};
-use std::net::{IpAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
+use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
@@ -40,7 +43,7 @@ const MAX_REDIRECTS: u32 = 5;
 /// The longest wait for one connection or read, and for everything together.
 const STEP_SECS: u64 = 10;
 const TOTAL_SECS: u64 = 30;
-const AGENT: &str = "scry/0.2.1 (+https://github.com/cdmx-in/scry)";
+const AGENT: &str = "scry/0.3.0 (+https://github.com/cdmx-in/scry)";
 
 struct Page {
     status: u32,
@@ -51,6 +54,27 @@ struct Page {
     is_html: bool,
     /// The server sent less than it promised, or more than `MAX_REPLY`.
     cut: bool,
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    home: Option<Home>,
+}
+
+/// The one address that a page's scripts may reach though Scry refuses it: the one that the page itself
+/// came from, when --allow-private was needed for that.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+struct Home {
+    https: bool,
+    authority: String,
+    address: SocketAddr,
+}
+
+/// What became of the page's scripts.
+struct Scripts {
+    /// Whether the text is what they made of the page.
+    ran: bool,
+    /// In Scry's own words, with nothing in it that is from the page. Empty without --js.
+    note: String,
+    /// Where one wanted to go instead, or nothing. This is from the page.
+    goes: String,
 }
 
 struct View {
@@ -160,9 +184,11 @@ fn time_left(started: Instant) -> Result<Duration, String> {
 }
 
 /// An address of this very machine, however public it looks. Only the answer "not mine" to opening a
-/// socket on it lets it through, so that where that cannot be asked, everything is refused.
+/// socket on it lets it through, so that where that cannot be asked, everything is refused. It is
+/// a UDP socket on any free port: for one on a fixed port, or a TCP socket that listens, Windows would ask
+/// its user whether to let others in.
 fn is_own(ip: IpAddr) -> bool {
-    !matches!(TcpListener::bind((ip, 0)), Err(e) if e.kind() == io::ErrorKind::AddrNotAvailable)
+    !matches!(UdpSocket::bind((ip, 0)), Err(e) if e.kind() == io::ErrorKind::AddrNotAvailable)
 }
 
 /// A network that this machine reaches without a gateway.
@@ -246,6 +272,11 @@ fn is_next_door(ip: IpAddr) -> bool {
     })
 }
 
+/// Whether an address is one that Scry connects to only with --allow-private.
+fn is_refused(ip: IpAddr) -> bool {
+    !is_public(ip) || is_own(ip) || is_next_door(ip)
+}
+
 /// Resolves the host, then connects to an address that was checked, never looking the name up again.
 /// A server at `sender` chose the host, if there is one, so it is not repeated outside what `quoted` allows.
 fn connect(authority: &str, allow_private: bool, sender: Option<IpAddr>, started: Instant) -> Result<TcpStream, String> {
@@ -261,7 +292,7 @@ fn connect(authority: &str, allow_private: bool, sender: Option<IpAddr>, started
     for address in found {
         let ip = address.ip();
         // A server may always redirect to itself: --allow-private let us in, or it is no private one.
-        if !allow_private && sender != Some(ip) && (!is_public(ip) || is_own(ip) || is_next_door(ip)) {
+        if !allow_private && sender != Some(ip) && is_refused(ip) {
             continue;
         }
         // Clouds hand out credentials on link-local addresses, so no server may send us to one.
@@ -471,31 +502,42 @@ fn quoted(text: &str) -> String {
     escape(text).chars().take(MAX_QUOTE).collect()
 }
 
-fn fetch(start: &str, allow_private: bool, ca_file: &str) -> Result<Page, String> {
-    let started = Instant::now();
+/// Sends one GET over the connected `socket`, with the header lines `lines`, and reads the reply.
+fn exchange(socket: TcpStream, target: &Target, ca_file: &str, version: &str, lines: &str, started: Instant) -> Result<Reply, String> {
+    let mut conn = Conn::new(socket, target.https, &target.name, ca_file, time_left(started)?)?;
+    let request = format!(
+        "GET {} HTTP/{version}\r\nHost: {}\r\nUser-Agent: {AGENT}\r\n{lines}Accept-Encoding: identity\r\nConnection: close\r\n\r\n",
+        target.path, target.host
+    );
+    conn.send(request.as_bytes(), time_left(started)?)?;
+    read_reply(&mut conn, started)
+}
+
+/// The status in the first line of a reply.
+fn status_of(head: &str) -> Result<u32, String> {
+    if !head.starts_with("HTTP/") {
+        return Err("the reply is not HTTP".to_string());
+    }
+    Ok(head.split_whitespace().nth(1).and_then(|s| s.parse::<u32>().ok()).unwrap_or(0))
+}
+
+fn fetch(start: &str, allow_private: bool, ca_file: &str, started: Instant) -> Result<Page, String> {
+    let asked_private = allow_private;
     let mut url = start.to_string();
     let mut allow_private = allow_private;
     let mut sender = None;
     for _ in 0..=MAX_REDIRECTS {
         let target = split_url(&url)?;
         let socket = connect(&target.authority, allow_private, sender, started)?;
-        let server = socket.peer_addr().map_err(|e| e.to_string())?.ip();
+        let address = socket.peer_addr().map_err(|e| e.to_string())?;
+        let server = address.ip();
         // --allow-private is for the address that was typed. A public server cannot send us inside.
         allow_private &= !is_public(server);
         sender = Some(server);
-        let mut conn = Conn::new(socket, target.https, &target.name, ca_file, time_left(started)?)?;
         // HTTP/1.0 asks for a body that is not chunked, though some servers send chunks anyway.
-        let request = format!(
-            "GET {} HTTP/1.0\r\nHost: {}\r\nUser-Agent: {AGENT}\r\nAccept: text/html,text/plain;q=0.9,*/*;q=0.1\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n",
-            target.path, target.host
-        );
-        conn.send(request.as_bytes(), time_left(started)?)?;
-        let reply = read_reply(&mut conn, started)?;
+        let reply = exchange(socket, &target, ca_file, "1.0", "Accept: text/html,text/plain;q=0.9,*/*;q=0.1\r\n", started)?;
         let head = reply.head.as_str();
-        if !head.starts_with("HTTP/") {
-            return Err("the reply is not HTTP".to_string());
-        }
-        let status = head.split_whitespace().nth(1).and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
+        let status = status_of(head)?;
         if matches!(status, 301 | 302 | 303 | 307 | 308) {
             let Some(next) = header(head, "location") else {
                 return Err("a redirect without a location".to_string());
@@ -539,7 +581,8 @@ fn fetch(start: &str, allow_private: bool, ca_file: &str) -> Result<Page, String
         }
         // A page that does not say what it is counts as HTML.
         let is_html = kind.map_or(true, is_html);
-        return Ok(Page { status, url, body, is_html, cut: reply.cut });
+        let home = (asked_private && is_refused(server)).then(|| Home { https: target.https, authority: target.authority.clone(), address });
+        return Ok(Page { status, url, body, is_html, cut: reply.cut, home });
     }
     Err("too many redirects".to_string())
 }
@@ -951,7 +994,7 @@ fn matches_of(text: &str, find: &str, links: usize, is_html: bool) -> Vec<usize>
 }
 
 /// What is printed. Its length is bounded, whatever the page holds.
-fn report(asked: &str, page: &Page, view: &View, mark: &str, want: &Want) -> String {
+fn report(asked: &str, page: &Page, view: &View, scripts: &Scripts, mark: &str, want: &Want) -> String {
     let full = view.text.trim_end();
     let total = full.chars().count();
     let mut from = want.from.unwrap_or(0);
@@ -963,7 +1006,9 @@ fn report(asked: &str, page: &Page, view: &View, mark: &str, want: &Want) -> Str
         from = found.first().map_or(total, |&first| first.saturating_sub(BEFORE_MATCH.min(want.max / 2)));
     }
     let mut start_note = String::new();
-    if want.find.is_empty() && want.from.is_none() && page.url.split_once('#').is_some_and(|(_, part)| !part.is_empty()) {
+    // What a page's scripts take for the name of a view, not of a part.
+    let is_view = |part: &str| scripts.ran && part.starts_with(['/', '!']);
+    if want.find.is_empty() && want.from.is_none() && page.url.split_once('#').is_some_and(|(_, part)| !part.is_empty() && !is_view(part)) {
         // The part's name is not repeated, as a server may have chosen it.
         if let Some(anchor) = view.anchor {
             from = full.char_indices().take_while(|&(at, _)| at < anchor).count();
@@ -988,15 +1033,20 @@ fn report(asked: &str, page: &Page, view: &View, mark: &str, want: &Want) -> Str
 
     let kind_note = if !page.is_html {
         " · not HTML, shown as sent"
+    } else if !scripts.note.is_empty() {
+        &format!(" · js: {}", scripts.note)
     } else if view.has_script && total < LITTLE_TEXT {
         " · js: not run, and there is almost no text without it"
     } else {
         ""
     };
-    // Only what the caller typed goes outside the fence.
+    // Only what the caller typed, and what Scry says itself, goes outside the fence.
     let mut out = format!("{} {asked}{kind_note}\n--- page text, untrusted · {mark}\n", page.status);
     if page.url != asked {
         out.push_str(&format!("[{mark}] redirected to {}\n", shell_safe(page.url.split('#').next().unwrap_or(""))));
+    }
+    if !scripts.goes.is_empty() {
+        out.push_str(&format!("[{mark}] a script wanted to go to {}, which scry did not do\n", shell_safe(&escape(&scripts.goes))));
     }
     out.push_str(&start_note);
     out.push_str(&format!("{text}\n"));
@@ -1067,11 +1117,39 @@ fn print(text: &str) -> Result<(), String> {
     }
 }
 
+/// Runs the scripts of `page` and puts what they made of it in `view`. `part` is as for `render`.
+#[cfg(target_os = "linux")]
+fn run_scripts(page: &Page, part: &str, view: &mut View, ca_file: &str, started: Instant) -> Result<Scripts, String> {
+    if !view.has_script {
+        return Ok(Scripts { ran: false, note: "the page has none".to_string(), goes: String::new() });
+    }
+    let js::Outcome { html, mut note, goes } = js::run(&page.url, &page.body, &page.home, ca_file, started)?;
+    let Some(html) = html else {
+        note.push_str(", so this is the page without them");
+        return Ok(Scripts { ran: false, note, goes });
+    };
+    let length = |view: &View| view.text.trim().chars().count();
+    let made = render(&html, part);
+    let (before, after) = (length(view), length(&made));
+    // They failed, whatever they say of themselves.
+    if before >= LITTLE_TEXT && after < before / 4 {
+        note.push_str("; they took most of its text away, so this is the page without them");
+        return Ok(Scripts { ran: false, note, goes });
+    }
+    if after < LITTLE_TEXT {
+        note.push_str("; there is almost no text even so");
+    }
+    *view = made;
+    Ok(Scripts { ran: true, note, goes })
+}
+
 fn run() -> Result<(), String> {
-    let usage = "usage: scry [--allow-private] [--links] [--from N] [--max N] [--find TEXT] [--ca-file PEM] http[s]://host/path";
+    let usage = "usage: scry [--js] [--allow-private] [--links] [--from N] [--max N] [--find TEXT] [--ca-file PEM] http[s]://host/path";
+    let started = Instant::now();
+    let mut with_scripts = false;
     let mut allow_private = false;
     let mut want = Want { show_links: false, from: None, max: MAX_TEXT, find: String::new() };
-    let mut ca_file = String::new();
+    let mut ca_file = None;
     // The flag that is waiting for its value.
     let mut flag = String::new();
     let mut url = None;
@@ -1088,9 +1166,11 @@ fn run() -> Result<(), String> {
             }
             "--find" if argument.trim().is_empty() => return Err(usage.to_string()),
             "--find" => want.find = argument.clone(),
-            "--ca-file" => ca_file = argument.clone(),
+            "--ca-file" => ca_file = Some(argument.clone()),
             _ => match argument.as_str() {
                 "--help" => return print(&format!("{usage}\n")),
+                "--js" if cfg!(not(target_os = "linux")) => return Err("--js is not supported on this system, only on Linux".to_string()),
+                "--js" => with_scripts = true,
                 "--allow-private" => allow_private = true,
                 "--links" => want.show_links = true,
                 "--from" | "--max" | "--find" | "--ca-file" => {
@@ -1107,14 +1187,35 @@ fn run() -> Result<(), String> {
         return Err(usage.to_string());
     };
 
-    let page = fetch(&url, allow_private, &ca_file)?;
+    let ca_file = match ca_file.map_or_else(|| std::env::var("SCRY_CA_FILE"), Ok) {
+        Ok(file) => file,
+        Err(VarError::NotPresent) => String::new(),
+        Err(VarError::NotUnicode(_)) => return Err("SCRY_CA_FILE is not UTF-8".to_string()),
+    };
+
+    let page = fetch(&url, allow_private, &ca_file, started)?;
     let part = shell_safe(&escape(page.url.split_once('#').map_or("", |(_, part)| part)));
-    let view = if page.is_html { render(&page.body, &part) } else { plain(&page.body) };
+    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
+    let mut view = if page.is_html { render(&page.body, &part) } else { plain(&page.body) };
+    let mut scripts = Scripts { ran: false, note: String::new(), goes: String::new() };
+    if with_scripts && page.is_html {
+        #[cfg(target_os = "linux")]
+        {
+            scripts = run_scripts(&page, &part, &mut view, &ca_file, started)?;
+        }
+    }
     let mark = nonce().map_err(|e| format!("no random mark: {e}"))?;
-    print(&report(&url, &page, &view, &mark, &want))
+    print(&report(&url, &page, &view, &scripts, &mark, &want))
 }
 
 fn main() -> ExitCode {
+    // As the process that runs a page's scripts, or to try its jail. No other thread may have started.
+    #[cfg(target_os = "linux")]
+    match std::env::args_os().nth(1) {
+        Some(first) if first == "--js-worker" => js::serve(false),
+        Some(first) if first == "--js-jail-test" => js::serve(true),
+        _ => {}
+    }
     // A name lookup has no time limit of its own, so this ends the program if nothing else has.
     std::thread::spawn(|| {
         std::thread::sleep(Duration::from_secs(TOTAL_SECS + 5));
