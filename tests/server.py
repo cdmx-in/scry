@@ -95,8 +95,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             super().do_GET()
 
 
+# "::" takes IPv4 too, on Linux.
+FAMILY = socket.AF_INET6 if ":" in sys.argv[1] else socket.AF_INET
+
+
 class Server(http.server.ThreadingHTTPServer):
     daemon_threads = True
+    address_family = FAMILY
     context = None
 
     def finish_request(self, request, client_address):
@@ -120,7 +125,7 @@ for certificate in [None, *certificates]:
     threading.Thread(target=server.serve_forever, daemon=True).start()
     ports.append(server.server_port)
 # Nothing is ever accepted here: the kernel takes the connection, and no answer comes.
-silent = socket.create_server((address, port and port + len(ports)))
+silent = socket.create_server((address, port and port + len(ports)), family=FAMILY)
 ports.append(silent.getsockname()[1])
 sys.stdout.reconfigure(newline="\n")  # Bash would take the CR of Windows as part of the last port.
 print(*ports, flush=True)

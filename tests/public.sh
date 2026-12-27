@@ -1,12 +1,13 @@
 #!/bin/bash
 # Run by test.sh inside a network namespace of its own: gives this machine a "public" address,
-# to check that neither it nor a server there gets past the address block.
+# to check that neither it nor a server there gets past the address block, and nor does a neighbour.
 # Usage: unshare -n bash public.sh path/to/scry path/to/server.py FOLDER CERTIFICATES
 #
 # Windows has no namespaces, so there an administrator adds the addresses to the whole machine first,
 # and removes them after ("delete" for "add", without the mask):
 #   netsh interface ipv4 add address "Loopback Pseudo-Interface 1" 93.184.216.34 255.255.255.0
 #   netsh interface ipv4 add address "Loopback Pseudo-Interface 1" 93.184.216.35 255.255.255.0
+#   netsh interface ipv6 add address "Loopback Pseudo-Interface 1" 2606:2800:220:1::34/64
 set -euo pipefail
 scry=$1 public=93.184.216.34 ca=$4/ca.pem
 if [ "$(uname -s)" = Linux ]; then
@@ -14,6 +15,7 @@ if [ "$(uname -s)" = Linux ]; then
   ip addr add $public/24 dev lo
   # A second address in the same subnet: the kernel connects to it from the first one.
   ip addr add 93.184.216.35/24 dev lo
+  ip addr add 2606:2800:220:1::34/64 dev lo nodad
 fi
 log=$(mktemp)
 # Plain on 8000 and TLS on 8001. Then another with TLS on 443, where https goes by default.
@@ -55,4 +57,10 @@ if grep -qxF "Host: 127.0.0.1" <<< "$standard_port"; then
 else
   echo "FAIL  the default https port: $(head -c 200 <<< "$standard_port")"; failed=1
 fi
+
+says "its public IPv6 address is refused" "private address" "http://[2606:2800:220:1::34]:8000/index.html"
+says "a neighbour's public address is refused" "next to this machine" http://93.184.216.36:8000/index.html
+says "a neighbour's public IPv6 address is refused" "next to this machine" "http://[2606:2800:220:1::36]:8000/index.html"
+says "a public server cannot redirect to a neighbour" "redirects to a private address" \
+  --allow-private "http://$public:8000/to?http://93.184.216.36:8000/index.html"
 exit $failed

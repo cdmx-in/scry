@@ -7,7 +7,7 @@
 mod conn;
 
 use std::io::{self, Write};
-use std::net::{IpAddr, TcpListener, TcpStream, ToSocketAddrs};
+use std::net::{IpAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
@@ -40,7 +40,7 @@ const MAX_REDIRECTS: u32 = 5;
 /// The longest wait for one connection or read, and for everything together.
 const STEP_SECS: u64 = 10;
 const TOTAL_SECS: u64 = 30;
-const AGENT: &str = "scry/0.2 (+https://github.com/cdmx-in/scry)";
+const AGENT: &str = "scry/0.2.1 (+https://github.com/cdmx-in/scry)";
 
 struct Page {
     status: u32,
@@ -165,24 +165,107 @@ fn is_own(ip: IpAddr) -> bool {
     !matches!(TcpListener::bind((ip, 0)), Err(e) if e.kind() == io::ErrorKind::AddrNotAvailable)
 }
 
+/// A network that this machine reaches without a gateway.
+struct Network {
+    /// Its first address, as `bits` gives it, and how many bits all its addresses share.
+    start: u128,
+    length: u32,
+    device: String,
+}
+
+/// An address as a number. IPv4 has its bits at the top too, so that networks work the same for both.
+fn bits(ip: IpAddr) -> u128 {
+    match ip.to_canonical() {
+        IpAddr::V4(v4) => u128::from(u32::from(v4)) << 96,
+        IpAddr::V6(v6) => u128::from(v6),
+    }
+}
+
+/// Whether the first `length` bits of two addresses are the same.
+fn alike(one: u128, other: u128, length: u32) -> bool {
+    (one ^ other).checked_shr(128 - length).unwrap_or(0) == 0
+}
+
+/// What Linux lists as reached without a gateway. `None` if that cannot be read or makes no sense.
+// ponytail: of IPv4 this file holds only the main routing table. The others take a netlink socket.
+fn networks(is_v4: bool) -> Option<Vec<Network>> {
+    let (file, headings) = if is_v4 { ("/proc/net/route", 1) } else { ("/proc/net/ipv6_route", 0) };
+    let table = std::fs::read_to_string(file).ok()?;
+    let mut networks = Vec::new();
+    for line in table.lines().skip(headings) {
+        let field: Vec<&str> = line.split_whitespace().collect();
+        let number = |at: usize| u128::from_str_radix(field.get(at)?, 16).ok();
+        // An IPv4 address is written as the number that its bytes make on this processor.
+        let v4 = |at: usize| u32::try_from(number(at)?).ok().map(|n| u32::from_be_bytes(n.to_ne_bytes()));
+        let (start, length, flags, device) = if is_v4 {
+            (u128::from(v4(1)?) << 96, v4(7)?.count_ones(), number(3)?, field.first())
+        } else {
+            (number(0)?, u32::try_from(number(1)?).ok().filter(|length| *length <= 128)?, number(8)?, field.get(9))
+        };
+        // Through a gateway (RTF_GATEWAY), or to nowhere (RTF_REJECT).
+        if flags & 0x202 == 0 {
+            networks.push(Network { start, length, device: device.map_or("", |name| *name).to_string() });
+        }
+    }
+    Some(networks)
+}
+
+/// Whether `ip` is a neighbour, however public it looks: a container, another machine on this network,
+/// or one behind a VPN for a few networks only. Where that cannot be asked, everything is one.
+fn is_next_door(ip: IpAddr) -> bool {
+    let ip = ip.to_canonical();
+    // The address that this machine would call from. Connecting a UDP socket sends nothing.
+    let any = if ip.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" };
+    let own = match UdpSocket::bind(any).and_then(|socket| socket.connect((ip, 443)).and_then(|()| socket.local_addr())) {
+        Ok(own) => bits(own.ip()),
+        // Nothing leads there, which connecting will say.
+        Err(e) if matches!(e.kind(), io::ErrorKind::NetworkUnreachable | io::ErrorKind::HostUnreachable) => return false,
+        Err(_) => return true,
+    };
+    let (is_v4, ip) = (ip.is_ipv4(), bits(ip));
+    // An IPv6 network has 64 bits of its own, even if the way to all of it is through a router. Windows
+    // tells its networks only to foreign calls, so there an IPv4 network is taken to have the usual 24.
+    let shared = if !is_v4 { 64 } else if cfg!(windows) { 24 } else { 32 };
+    if alike(own, ip, shared) {
+        return true;
+    }
+    if cfg!(windows) {
+        return false;
+    }
+    let Some(networks) = networks(is_v4) else {
+        return true;
+    };
+    // A VPN may have no gateway, and take the whole internet in a few large parts, or in many so as to
+    // leave some out. None of its parts is a neighbour, but for the network that it has an address in.
+    let is_default = |network: &Network| network.length < 8;
+    networks.iter().any(|network| {
+        !is_default(network)
+            && alike(network.start, ip, network.length)
+            && (alike(network.start, own, network.length)
+                || !networks.iter().any(|other| is_default(other) && other.device == network.device))
+    })
+}
+
 /// Resolves the host, then connects to an address that was checked, never looking the name up again.
-/// A server chose the host if `redirected`, so it is not repeated outside what `quoted` allows.
-fn connect(authority: &str, allow_private: bool, redirected: bool, started: Instant) -> Result<TcpStream, String> {
+/// A server at `sender` chose the host, if there is one, so it is not repeated outside what `quoted` allows.
+fn connect(authority: &str, allow_private: bool, sender: Option<IpAddr>, started: Instant) -> Result<TcpStream, String> {
     let found = authority.to_socket_addrs().map_err(|e| format!("cannot resolve {}: {e}", quoted(authority)))?;
     // Naming the flag that allows it would invite adding it. After a redirect the address is left out
     // too, as a server chose it.
-    let refused = if redirected {
-        "the page redirects to a private address".to_string()
+    let refused = if sender.is_some() {
+        "the page redirects to a private address, or to one next to this machine".to_string()
     } else {
-        format!("{} is a private address, so it was refused", quoted(authority))
+        format!("{} is a private address, or next to this machine, so it was refused", quoted(authority))
     };
     let mut failure = refused.clone();
     for address in found {
-        if !allow_private && (!is_public(address.ip()) || is_own(address.ip())) {
+        let ip = address.ip();
+        // A server may always redirect to itself: --allow-private let us in, or it is no private one.
+        if !allow_private && sender != Some(ip) && (!is_public(ip) || is_own(ip) || is_next_door(ip)) {
             continue;
         }
         // Clouds hand out credentials on link-local addresses, so no server may send us to one.
-        if redirected && matches!(address.ip().to_canonical(), IpAddr::V4(v4) if v4.is_link_local()) {
+        if sender.is_some() && matches!(ip.to_canonical(), IpAddr::V4(v4) if v4.is_link_local()) {
             continue;
         }
         match TcpStream::connect_timeout(&address, time_left(started)?) {
@@ -392,11 +475,14 @@ fn fetch(start: &str, allow_private: bool, ca_file: &str) -> Result<Page, String
     let started = Instant::now();
     let mut url = start.to_string();
     let mut allow_private = allow_private;
+    let mut sender = None;
     for _ in 0..=MAX_REDIRECTS {
         let target = split_url(&url)?;
-        let socket = connect(&target.authority, allow_private, url != start, started)?;
+        let socket = connect(&target.authority, allow_private, sender, started)?;
+        let server = socket.peer_addr().map_err(|e| e.to_string())?.ip();
         // --allow-private is for the address that was typed. A public server cannot send us inside.
-        allow_private &= !is_public(socket.peer_addr().map_err(|e| e.to_string())?.ip());
+        allow_private &= !is_public(server);
+        sender = Some(server);
         let mut conn = Conn::new(socket, target.https, &target.name, ca_file, time_left(started)?)?;
         // HTTP/1.0 asks for a body that is not chunked, though some servers send chunks anyway.
         let request = format!(

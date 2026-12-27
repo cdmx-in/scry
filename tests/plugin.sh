@@ -23,6 +23,7 @@ mkdir "$work/site"
 { for n in $(seq 300); do echo "<p>Line $n.</p>"; done; echo '<p>café あ in /usr/bin, a \ b\ and "so" on</p>'; } > "$work/site/page.html"
 MSYS2_ARG_CONV_EXCL='*' openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 -subj /CN=test \
   -keyout "$work/ca.key" -out "$work/ca.pem" 2> "$work/log" || { cat "$work/log"; exit 1; }
+: > "$work/log" # What openssl said must not pass for the server's port.
 python3 -I -u "$here/server.py" 127.0.0.1 0 "$work/site" > "$work/log" 2>&1 &
 server=$!
 for _ in $(seq 100); do [ -s "$work/log" ] && break; sleep 0.1; done

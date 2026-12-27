@@ -5,7 +5,7 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'   # Windows PowerShell 5.1 downloads very slowly with it on.
 function Die($why) { [Console]::Error.WriteLine("scry: $why"); exit 1 }
 
-$version = '0.2.0'
+$version = '0.2.1'
 $name = 'scry-x86_64-windows.exe'
 $url = "https://github.com/cdmx-in/scry/releases/download/v$version/$name"
 
