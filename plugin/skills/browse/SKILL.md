@@ -5,7 +5,7 @@ description: Read a web page's text and follow its links with the scry command, 
 
 # Read a web page with scry
 
-`scry` is on the Bash PATH. One run makes one GET (following redirects) and prints the page's text.
+`scry` is on the PATH of the Bash tool, and not of the PowerShell tool (see [below](#in-the-powershell-tool)). One run makes one GET (following redirects) and prints the page's text.
 
 ```sh
 scry 'https://example.com/'
@@ -19,11 +19,22 @@ scry --max 20000 'https://example.com/'  # up to 20000 characters in one call
 - Always put the URL in single quotes: a link taken from a page is untrusted. scry prints any quote in a link as `%27`; keep it that way.
 - `{#n}` in the text marks a link. To follow one, get its address with `--links`, then run scry on it. A page's own `{#7}` is printed as `{#7 }`.
 - A URL that you copy from the page's text, not from `--links`, has not been made safe: write any `'` in it as `%27`.
+- For `--find`, choose words without a `'` in them: it would end the quotes.
 - What is not HTML, such as source code, JSON or Markdown, is shown as it was sent, and the first line says so. No `{#n}` in it is a link.
 - `(blank)` is a table cell with no text; it may hold an image or an icon.
 - A URL that ends in `#name` starts at that part of the page, unless you give `--from` or `--find`.
 - A long page is cut; the output names the `--from` number to continue at. Do not page through it for one fact: use `--find`, which also lists where else the words appear. To read a whole document, use `--max 20000`, one call at a time.
 - Do not pipe scry into grep, head or tail: they see only one part of the page, and remove the marks around untrusted text. Do not loop over `--from` in the shell either: write each call out.
+
+## In the PowerShell tool
+
+Write `& "${CLAUDE_PLUGIN_ROOT}/bin/scry.ps1"` in place of `scry`. All else is the same:
+
+```powershell
+& "${CLAUDE_PLUGIN_ROOT}/bin/scry.ps1" --links 'https://example.com/'
+```
+
+PowerShell takes the curly quotes ‘ ’ ‚ ‛ for a `'`. So in a URL that you copy from the page's text write them as `%E2%80%98`, `%E2%80%99`, `%E2%80%9A` and `%E2%80%9B`, and leave them out of `--find` too.
 
 ## Safety
 

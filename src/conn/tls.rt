@@ -1,0 +1,14 @@
+//! The TLS crate, as Rattle calls it. Another build uses the crate itself, so only Rattle reads this.
+
+#![dialect(Rust)]
+
+#[rust_path = "scry_tls"]
+extern "Rust" {
+    pub type Tls: Drop;
+
+    pub fn open(fd: i32, host: &str, ca_file: &str, millis: u64) -> Tls;
+    pub fn is_open(tls: &Tls) -> bool;
+    pub fn error(tls: &Tls) -> &str;
+    pub fn send(tls: &mut Tls, data: &[u8], millis: u64) -> bool;
+    pub fn receive(tls: &mut Tls, into: &mut [u8], millis: u64) -> i64;
+}

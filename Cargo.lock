@@ -96,6 +96,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "scry"
+version = "0.2.0"
+dependencies = [
+ "scry_tls",
+]
+
+[[package]]
 name = "scry_tls"
 version = "0.1.0"
 dependencies = [

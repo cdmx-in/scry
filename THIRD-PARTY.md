@@ -4,6 +4,9 @@ The release binary, `scry-x86_64-linux`, has the software below compiled into it
 the Apache License 2.0 (see `LICENSE`). The C library and `libgcc` are loaded from your system and are
 not part of the binary.
 
+The Windows program, `scry-x86_64-windows.exe`, has the same Rust crates and Rust's standard library in it,
+and nothing of Rattle's. Microsoft's C runtime is linked in.
+
 ## Rust crates
 
 | Crate | Version | Licence |

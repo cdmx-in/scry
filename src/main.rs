@@ -4,13 +4,11 @@
 //!
 //! Not here yet: gzip, cookies, forms, clicking, and a real HTML parser.
 
-#![dialect(Rust)]
-
 mod conn;
 
-use std::fs::File;
-use std::io::{self, Read, Write};
-use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
+use std::io::{self, Write};
+use std::net::{IpAddr, TcpListener, TcpStream, ToSocketAddrs};
+use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use conn::{Conn, Received};
@@ -798,7 +796,11 @@ fn render(html: &str, part: &str) -> View {
 /// A mark that the page cannot guess, to fence its text.
 fn nonce() -> io::Result<String> {
     let mut bytes = [0; 8];
-    File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    // Rattle's library reaches the system's random source as a file, which Windows has not got.
+    #[cfg(not(feature = "cargo"))]
+    io::Read::read_exact(&mut std::fs::File::open("/dev/urandom")?, &mut bytes)?;
+    #[cfg(feature = "cargo")]
+    scry_tls::random(&mut bytes)?;
     Ok(format!("{:016x}", u64::from_le_bytes(bytes)))
 }
 
@@ -970,8 +972,12 @@ fn report(asked: &str, page: &Page, view: &View, mark: &str, want: &Want) -> Str
 fn print(text: &str) -> Result<(), String> {
     // A reader that has seen enough may close the pipe, and that is fine.
     match io::stdout().write_all(text.as_bytes()).and_then(|()| io::stdout().flush()) {
-        Err(e) if e.kind() != io::ErrorKind::BrokenPipe => Err(format!("cannot write: {e}")),
-        _ => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        // ERROR_PIPE_NOT_CONNECTED: how a named pipe, which Git Bash uses, may say the same.
+        #[cfg(windows)]
+        Err(e) if e.raw_os_error() == Some(233) => Ok(()),
+        Err(e) => Err(format!("cannot write: {e}")),
+        Ok(()) => Ok(()),
     }
 }
 
@@ -1022,7 +1028,7 @@ fn run() -> Result<(), String> {
     print(&report(&url, &page, &view, &mark, &want))
 }
 
-fn main() -> u8 {
+fn main() -> ExitCode {
     // A name lookup has no time limit of its own, so this ends the program if nothing else has.
     std::thread::spawn(|| {
         std::thread::sleep(Duration::from_secs(TOTAL_SECS + 5));
@@ -1030,11 +1036,11 @@ fn main() -> u8 {
         std::process::exit(1);
     });
     match run() {
-        Ok(()) => 0,
+        Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             // Not eprintln!, which panics if stderr cannot be written.
             let _ = writeln!(io::stderr(), "scry: {message}");
-            1
+            ExitCode::FAILURE
         }
     }
 }

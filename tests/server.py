@@ -122,5 +122,6 @@ for certificate in [None, *certificates]:
 # Nothing is ever accepted here: the kernel takes the connection, and no answer comes.
 silent = socket.create_server((address, port and port + len(ports)))
 ports.append(silent.getsockname()[1])
+sys.stdout.reconfigure(newline="\n")  # Bash would take the CR of Windows as part of the last port.
 print(*ports, flush=True)
 threading.Event().wait()

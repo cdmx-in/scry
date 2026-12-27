@@ -3,9 +3,11 @@
 //!
 //! Every error is one of the fixed messages here, so no text that a server chose reaches the caller.
 
+// Only taking a socket by its number needs `unsafe`, and Windows does not.
+#![cfg_attr(windows, forbid(unsafe_code))]
+
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::TcpStream;
-use std::os::fd::BorrowedFd;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -92,10 +94,7 @@ fn config(ca_file: &str) -> Result<ClientConfig, &'static str> {
         .with_no_client_auth())
 }
 
-fn handshake(fd: i32, host: &str, ca_file: &str, until: Instant) -> Result<(ClientConnection, TcpStream), &'static str> {
-    // SAFETY: the caller holds the socket open for this call, and it is copied before it returns.
-    let socket = unsafe { BorrowedFd::borrow_raw(fd) }.try_clone_to_owned().map_err(|_| FAILED)?;
-    let mut socket = TcpStream::from(socket);
+fn handshake(mut socket: TcpStream, host: &str, ca_file: &str, until: Instant) -> Result<(ClientConnection, TcpStream), &'static str> {
     // Without this the request waits for the server to acknowledge the end of the handshake.
     let _ = socket.set_nodelay(true);
     let name = ServerName::try_from(host.to_string()).map_err(|_| "the host name is not valid for TLS")?;
@@ -110,11 +109,24 @@ fn handshake(fd: i32, host: &str, ca_file: &str, until: Instant) -> Result<(Clie
     Ok((conn, socket))
 }
 
-/// Starts TLS on the connected socket `fd` with the server called `host`, within `millis`.
-/// `ca_file` names a PEM file of further certificates to trust, or is empty. The descriptor is
+/// Starts TLS on the connected `socket` with the server called `host`, within `millis`.
+/// `ca_file` names a PEM file of further certificates to trust, or is empty. The socket is
 /// copied, so the caller still owns and closes its own. Ask `is_open` whether it worked.
+pub fn open_socket(socket: &TcpStream, host: &str, ca_file: &str, millis: u64) -> Tls {
+    start(socket.try_clone(), host, ca_file, millis)
+}
+
+/// `open_socket`, on the socket with the number `fd`.
+#[cfg(not(windows))]
 pub fn open(fd: i32, host: &str, ca_file: &str, millis: u64) -> Tls {
-    match handshake(fd, host, ca_file, Instant::now() + Duration::from_millis(millis)) {
+    // SAFETY: the caller holds the socket open for this call, and it is copied before it returns.
+    let socket = unsafe { std::os::fd::BorrowedFd::borrow_raw(fd) }.try_clone_to_owned();
+    start(socket.map(TcpStream::from), host, ca_file, millis)
+}
+
+fn start(copy: io::Result<TcpStream>, host: &str, ca_file: &str, millis: u64) -> Tls {
+    let until = Instant::now() + Duration::from_millis(millis);
+    match copy.map_err(|_| FAILED).and_then(|socket| handshake(socket, host, ca_file, until)) {
         Ok(open) => Tls { open: Some(open), error: "" },
         Err(error) => Tls { open: None, error },
     }
@@ -163,4 +175,10 @@ pub fn receive(tls: &mut Tls, into: &mut [u8], millis: u64) -> i64 {
             }
         }
     }
+}
+
+/// Fills `bytes` from the system's random source.
+#[allow(deprecated)]
+pub fn random(bytes: &mut [u8]) -> io::Result<()> {
+    rustls::crypto::ring::default_provider().secure_random.fill(bytes).map_err(|_| ErrorKind::Other.into())
 }
