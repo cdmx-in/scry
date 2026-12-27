@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 220" role="img" aria-labelledby="t">
-<title id="t">Scry: see the web without a screen. A headless browser for AI agents, version 0.2.</title>
+<title id="t">Scry: see the web without a screen. A headless browser for AI agents, version 0.3.</title>
 <defs>
   <linearGradient id="word" x1="0" x2="1"><stop offset="0" stop-color="#d2a8ff"/><stop offset="1" stop-color="#79c0ff"/></linearGradient>
   <radialGradient id="ball" cx=".38" cy=".32" r=".75"><stop offset="0" stop-color="#4c3a8a"/><stop offset=".6" stop-color="#1f1c4d"/><stop offset="1" stop-color="#0d1030"/></radialGradient>
@@ -34,5 +34,5 @@
 </g>
 <text x="254" y="104" font-size="78" font-weight="800" fill="url(#word)">Scry</text>
 <text x="258" y="145" font-size="23" fill="#e6edf3">See the web without a screen.</text>
-<text x="258" y="177" font-size="16" fill="#8b949e">A headless browser for AI agents, written in Rattle · version 0.2</text>
+<text x="258" y="177" font-size="16" fill="#8b949e">A headless browser for AI agents, written in Rattle · version 0.3</text>
 </svg>

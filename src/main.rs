@@ -6,8 +6,9 @@
 
 mod conn;
 
+use std::env::VarError;
 use std::io::{self, Write};
-use std::net::{IpAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
+use std::net::{IpAddr, TcpStream, ToSocketAddrs, UdpSocket};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
@@ -40,7 +41,7 @@ const MAX_REDIRECTS: u32 = 5;
 /// The longest wait for one connection or read, and for everything together.
 const STEP_SECS: u64 = 10;
 const TOTAL_SECS: u64 = 30;
-const AGENT: &str = "scry/0.2.1 (+https://github.com/cdmx-in/scry)";
+const AGENT: &str = "scry/0.3.0 (+https://github.com/cdmx-in/scry)";
 
 struct Page {
     status: u32,
@@ -160,9 +161,11 @@ fn time_left(started: Instant) -> Result<Duration, String> {
 }
 
 /// An address of this very machine, however public it looks. Only the answer "not mine" to opening a
-/// socket on it lets it through, so that where that cannot be asked, everything is refused.
+/// socket on it lets it through, so that where that cannot be asked, everything is refused. It is
+/// a UDP socket on any free port: for one on a fixed port, or a TCP socket that listens, Windows would ask
+/// its user whether to let others in.
 fn is_own(ip: IpAddr) -> bool {
-    !matches!(TcpListener::bind((ip, 0)), Err(e) if e.kind() == io::ErrorKind::AddrNotAvailable)
+    !matches!(UdpSocket::bind((ip, 0)), Err(e) if e.kind() == io::ErrorKind::AddrNotAvailable)
 }
 
 /// A network that this machine reaches without a gateway.
@@ -1071,7 +1074,7 @@ fn run() -> Result<(), String> {
     let usage = "usage: scry [--allow-private] [--links] [--from N] [--max N] [--find TEXT] [--ca-file PEM] http[s]://host/path";
     let mut allow_private = false;
     let mut want = Want { show_links: false, from: None, max: MAX_TEXT, find: String::new() };
-    let mut ca_file = String::new();
+    let mut ca_file = None;
     // The flag that is waiting for its value.
     let mut flag = String::new();
     let mut url = None;
@@ -1088,7 +1091,7 @@ fn run() -> Result<(), String> {
             }
             "--find" if argument.trim().is_empty() => return Err(usage.to_string()),
             "--find" => want.find = argument.clone(),
-            "--ca-file" => ca_file = argument.clone(),
+            "--ca-file" => ca_file = Some(argument.clone()),
             _ => match argument.as_str() {
                 "--help" => return print(&format!("{usage}\n")),
                 "--allow-private" => allow_private = true,
@@ -1105,6 +1108,12 @@ fn run() -> Result<(), String> {
     }
     let Some(url) = url else {
         return Err(usage.to_string());
+    };
+
+    let ca_file = match ca_file.map_or_else(|| std::env::var("SCRY_CA_FILE"), Ok) {
+        Ok(file) => file,
+        Err(VarError::NotPresent) => String::new(),
+        Err(VarError::NotUnicode(_)) => return Err("SCRY_CA_FILE is not UTF-8".to_string()),
     };
 
     let page = fetch(&url, allow_private, &ca_file)?;

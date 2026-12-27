@@ -96,8 +96,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "schannel"
+version = "0.1.31"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9d6a5ee0111f29595ffb95fc780133e0761a4482075b081b45b35a75aa526078"
+
+[[package]]
 name = "scry"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "scry_tls",
 ]
@@ -107,6 +113,7 @@ name = "scry_tls"
 version = "0.1.0"
 dependencies = [
  "rustls",
+ "schannel",
  "webpki-roots",
 ]
 

@@ -5,7 +5,7 @@
 set -euo pipefail
 
 die() { echo "scry: $*" >&2; exit 1; }
-version=0.2.1
+version=0.3.0
 system=$(uname -sm)
 case $system in
   "Linux x86_64") name=scry-x86_64-linux exe=scry ;;
@@ -17,6 +17,7 @@ case $system in
       if [ "${args[i - 1]}" = --ca-file ]; then args[i]=$(cygpath -m -- "${args[i]}"); fi
     done
     set -- "${args[@]}"
+    if [ -n "${SCRY_CA_FILE:-}" ]; then SCRY_CA_FILE=$(cygpath -m -- "$SCRY_CA_FILE"); fi
     ;;
   *) name= exe= ;;
 esac
@@ -46,13 +47,14 @@ matches() { echo "$want  $1" | sha256sum -c --status 2>/dev/null; }
 
 if ! matches "$dir/$exe"; then
   mkdir -p -- "$dir"
-  # A file of its own for each run, then a rename, so that first runs side by side cannot clash.
+  # A file of its own for each run, then a rename, so that first runs side by side cannot clash. This
+  # shell opens it, as Windows' curl cannot open every path that Git Bash can.
   new=$(mktemp "$dir/download.XXXXXX")
   trap 'rm -f -- "$new"' EXIT
   if command -v curl >/dev/null; then
-    curl -fsSL --connect-timeout 20 --max-time 300 -o "$new" "$url"
+    curl -fsSL --connect-timeout 20 --max-time 300 "$url" >"$new"
   elif command -v wget >/dev/null; then
-    wget -q --timeout=60 --tries=2 -O "$new" "$url"
+    wget -q --timeout=60 --tries=2 -O - "$url" >"$new"
   else
     die "curl or wget is needed to download $url"
   fi || die "download failed: $url"
@@ -60,6 +62,8 @@ if ! matches "$dir/$exe"; then
   chmod 755 "$new"
   # Windows does not replace a program that runs, which is then one that another first run put there.
   matches "$dir/$exe" || mv -f -- "$new" "$dir/$exe" || matches "$dir/$exe" || die "cannot write $dir/$exe"
+  # It is still there if another first run was faster. The trap does not run after "exec".
+  rm -f -- "$new"
 fi
 
 run "$dir/$exe" "$@"

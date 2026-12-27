@@ -8,3 +8,7 @@ publish = false
 [dependencies]
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 webpki-roots = "1"
+
+# To ask Windows which roots it trusts. The Linux program has none of this.
+[target.'cfg(windows)'.dependencies]
+schannel = "=0.1.31"

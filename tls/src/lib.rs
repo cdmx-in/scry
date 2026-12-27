@@ -68,11 +68,37 @@ fn fill(conn: &mut ClientConnection, socket: &mut TcpStream, until: Instant) -> 
     Ok(count)
 }
 
+/// Adds the roots that Windows trusts for servers, such as that of a company's own proxy. One that
+/// Windows also lists as refused is left out, and all of them are if that list cannot be read.
+// ponytail: Windows can also stop trusting a root from a certain date on, which this does not see.
+#[cfg(windows)]
+fn add_windows_roots(roots: &mut RootCertStore) {
+    use schannel::cert_context::{CertContext, ValidUses};
+    use schannel::cert_store::CertStore;
+
+    let is_for_servers = |root: &CertContext| match root.valid_uses() {
+        Ok(ValidUses::All) => true,
+        Ok(ValidUses::Oids(uses)) => uses.iter().any(|usage| usage == "1.3.6.1.5.5.7.3.1"),
+        Err(_) => false,
+    };
+    let list = CertStore::open_current_user;
+    let (Ok(trusted), Ok(refused)) = (list("Root"), list("Disallowed")) else { return };
+    let refused: Vec<_> = refused.certs().collect();
+    for root in trusted.certs() {
+        if is_for_servers(&root) && root.is_time_valid().unwrap_or(false) && !refused.contains(&root) {
+            // One that rustls cannot read is of no use, and no reason to do without the others.
+            let _ = roots.add(CertificateDer::from(root.to_der()));
+        }
+    }
+}
+
 // ponytail: ring, which lacks post-quantum key exchange. aws-lc-rs has it but takes more to build.
 #[allow(deprecated)]
 fn config(ca_file: &str) -> Result<ClientConfig, &'static str> {
     let mut roots = RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    #[cfg(windows)]
+    add_windows_roots(&mut roots);
     if !ca_file.is_empty() {
         let unreadable = "cannot read the certificate file";
         let built_in = roots.len();
