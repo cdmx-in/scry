@@ -68,6 +68,8 @@ jobs:
       # Among these: Scry must refuse this machine's own address and its neighbours', however public they
       # look. If that fails on Windows, do not release for it. A page that really is public must be read.
       - name: Test the program
+        env:
+          SCRY_TEST_STORE: 1
         run: |
           tests/test.sh out/scry-x86_64-windows.exe 2>&1 | tee test.log
           if grep '^skip' test.log; then echo "every check has to run here"; exit 1; fi
@@ -112,6 +114,51 @@ jobs:
           diff -r --exclude=.in_use plugin "$INSTALLED"
           tests/plugin.sh out/scry-x86_64-windows.exe "$INSTALLED" 2>&1 | tee plugin.log
           if grep '^skip' plugin.log; then echo "every shell has to be tried here"; exit 1; fi
+
+      # A program that listens makes Windows ask its user whether to let others in. Here is nobody to ask,
+      # and the firewall logs that instead, as event 2011.
+      - name: What Windows Firewall takes for a server
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          Set-NetFirewallProfile -All -Enabled True -NotifyOnListen True -DefaultInboundAction Block
+          Get-NetFirewallProfile | Format-Table Name, Enabled, NotifyOnListen, DefaultInboundAction
+          auditpol /set /subcategory:"Filtering Platform Connection" /success:enable /failure:enable
+          $card = (Get-NetRoute -DestinationPrefix 0.0.0.0/0 | Select-Object -First 1).ifIndex
+          $own = '2606:2800:220:2::34'
+          $null = New-NetIPAddress -InterfaceIndex $card -IPAddress $own -PrefixLength 64
+          Start-Sleep 5
+          Get-NetIPAddress -IPAddress $own | Format-Table IPAddress, InterfaceAlias, AddressState
+          @'
+          use std::net::*;
+          fn main() {
+              let mode = std::env::args().nth(1).unwrap();
+              let ip: IpAddr = std::env::args().nth(2).unwrap().parse().unwrap();
+              let _tcp = (mode == "tcp").then(|| TcpListener::bind((ip, 0)).unwrap());
+              let _udp = (mode == "udp").then(|| UdpSocket::bind((ip, 0)).unwrap());
+              let _any = (mode == "any").then(|| {
+                  let socket = UdpSocket::bind("[::]:0").unwrap();
+                  println!("{:?}", socket.connect((ip, 443)));
+              });
+              let _fixed = (mode == "fixed").then(|| UdpSocket::bind((ip, 50555)).unwrap());
+              std::thread::sleep(std::time::Duration::from_secs(1));
+          }
+          '@ | Set-Content probe.rs
+          rustc -O probe.rs
+          $start = Get-Date
+          foreach ($mode in 'tcp', 'udp', 'any', 'fixed') { Copy-Item probe.exe "probe-$mode.exe"; & "./probe-$mode.exe" $mode $own }
+          Copy-Item out/scry-x86_64-windows.exe scry-own.exe
+          Copy-Item out/scry-x86_64-windows.exe scry-public.exe
+          ./scry-own.exe "http://[$own]/"
+          ./scry-public.exe https://example.com/ | Select-Object -First 1
+          Start-Sleep 5
+          Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Windows Firewall With Advanced Security/Firewall'; StartTime = $start } |
+            Where-Object Message -match 'probe|scry' | Sort-Object TimeCreated | Format-List Id, Message
+          Get-WinEvent -FilterHashtable @{ LogName = 'Security'; StartTime = $start; Id = 5031, 5150, 5151, 5154, 5155, 5156, 5157, 5158, 5159 } |
+            Where-Object Message -match 'probe|scry' | Sort-Object TimeCreated |
+            ForEach-Object { "$($_.Id) " + (($_.Message -split "`n" | Select-String 'permitted|blocked|Application Name|Source Address|Source Port|Protocol') -join ' ') }
+          Get-NetFirewallApplicationFilter | Where-Object Program -match 'probe|scry' | Get-NetFirewallRule | Format-Table DisplayName, Direction, Action, Enabled
+          exit 0
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:

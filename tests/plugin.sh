@@ -7,11 +7,12 @@ scry=$(realpath "$1")
 here=$(cd "$(dirname "$0")" && pwd)
 plugin=$(realpath "${2:-$here/../plugin}")
 work=$(mktemp -d)
-export XDG_CACHE_HOME=$work/bash-cache # A path as Git Bash has it for its users.
-shells=bash
+bash_work=$work # A path as Git Bash has it for its users.
+export XDG_CACHE_HOME=$bash_work/bash-cache
+shells=bash exe=scry
 case $(uname -s) in
   MINGW* | MSYS*)
-    shells="bash pwsh powershell"
+    shells="bash pwsh powershell" exe=scry.exe
     here=$(cygpath -m "$here") work=$(cygpath -m "$work") scry=$(cygpath -m "$scry")
     ;;
 esac
@@ -29,6 +30,8 @@ server=$!
 for _ in $(seq 100); do [ -s "$work/log" ] && break; sleep 0.1; done
 read -r port _ < "$work/log"
 page=http://127.0.0.1:$port/page.html
+mkdir "$work/my certs"
+cp "$work/ca.pem" "$work/my certs/"
 
 # The plugin as it is, but for where it downloads from.
 cp -r "$plugin" "$work/plugin"
@@ -40,18 +43,19 @@ names="scry-x86_64-linux scry-x86_64-windows.exe"
 publish() { mkdir -p "$work/site/v$version"; for name in $names; do cp "$scry" "$work/site/v$version/$name"; done; }
 pin() { for name in $names; do echo "$1  $name"; done > "$work/plugin/release.sha256"; }
 export LOCALAPPDATA=$work/powershell-cache
-unset SCRY_BINARY
+unset SCRY_BINARY SCRY_CA_FILE
 
 failed=0
 ok() { echo "ok    $shell: $1"; }
 bad() { echo "FAIL  $shell: $1"; failed=1; }
+# With "folder" set, the shell goes to that folder first.
 start() {
   if [ "$shell" = bash ]; then
-    timeout 60 "$work/plugin/bin/scry" "$@" 2>&1
+    (cd "${folder:-.}" && timeout 60 "$work/plugin/bin/scry" "$@" 2>&1)
     return
   fi
   # As Claude writes it: flags bare, and everything else in single quotes.
-  local command="& \"$work/plugin/bin/scry.ps1\"" argument
+  local command="Set-Location '${folder:-.}'; & \"$work/plugin/bin/scry.ps1\"" argument
   for argument in "$@"; do
     case $argument in
       --allow-private | --links | --from | --max | --find | --ca-file) command+=" $argument" ;;
@@ -109,7 +113,29 @@ for shell in $shells; do
   ca=$work/ca.pem; [ "$shell" != bash ] || ca=$(realpath "$ca")
   refused "a certificate file that is there" "the TLS exchange failed" --allow-private --ca-file "$ca" "https://127.0.0.1:$port/"
   refused "and one that is not" "cannot read the certificate file" --allow-private --ca-file "$work/none.pem" "https://127.0.0.1:$port/"
+  folder="$work/my certs" refused "one in the folder that the shell is in" "the TLS exchange failed" \
+    --allow-private --ca-file ./ca.pem "https://127.0.0.1:$port/"
+  SCRY_CA_FILE=$ca refused "SCRY_CA_FILE is a certificate file too" "the TLS exchange failed" --allow-private "https://127.0.0.1:$port/"
+  SCRY_CA_FILE=$ca.none refused "and it has to be there" "cannot read the certificate file" --allow-private "https://127.0.0.1:$port/"
   has "SCRY_BINARY runs your own build" "usage: scry" "$(SCRY_BINARY=$scry start --help)"
+
+  if [ "$shell" = bash ]; then
+    # The curl of Windows cannot open every path that Git Bash can.
+    for cache in "$bash_work/żółw" "$bash_work/日本"; do
+      has "a first run with its cache in ${cache##*/}" "200 $page" "$(XDG_CACHE_HOME=$cache start --allow-private "$page")"
+    done
+    has "or with such a home folder" "200 $page" "$(XDG_CACHE_HOME='' HOME="$bash_work/home ł 日本" start --allow-private "$page")"
+    has "or with MSYS_NO_PATHCONV" "200 $page" "$(XDG_CACHE_HOME=$bash_work/1 MSYS_NO_PATHCONV=1 start --allow-private "$page")"
+    has "or with MSYS2_ARG_CONV_EXCL" "200 $page" "$(XDG_CACHE_HOME=$bash_work/2 MSYS2_ARG_CONV_EXCL='*' start --allow-private "$page")"
+    # While this run downloads, another one puts the program in its place.
+    other=$bash_work/bash-cache/scry/$version/$exe
+    mkdir "$work/slow"
+    printf '#!/bin/bash\n"%s" "$@" && cp "%s" "%s"\n' "$(command -v curl)" "$scry" "$other" > "$work/slow/curl"
+    chmod +x "$work/slow/curl"
+    rm -r "$bash_work/bash-cache"
+    has "a first run that another one overtakes" "200 $page" "$(PATH=$bash_work/slow:$PATH start --allow-private "$page")"
+    [ "$(left | wc -l)" = 1 ] && ok "leaves nothing behind" || bad "in the cache: $(left)"
+  fi
   [ "$shell" = bash ] || redirect='2>&1' refused "an error in a redirected PowerShell" "private address" "$page"
 done
 exit $failed

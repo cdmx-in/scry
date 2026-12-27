@@ -2,6 +2,7 @@
 # Runs a built scry against pages served on loopback.  Usage: tests/test.sh path/to/scry
 # Needs python3 and openssl, and on Windows Git Bash. The certificates are made anew for each run.
 set -euo pipefail
+unset SCRY_CA_FILE # A setting of your own must not decide what is trusted here.
 export LC_ALL=C.UTF-8 # For $'\u200b' below, and so that [a-f] is only those letters.
 scry=$(realpath "$1")
 here=$(cd "$(dirname "$0")" && pwd)
@@ -54,6 +55,8 @@ END
 echo 01 > "$pki/serial"
 key=(-newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes)
 quiet openssl req -x509 "${key[@]}" -days 2 -subj "/CN=Scry test authority" -keyout "$pki/ca.key" -out "$pki/ca.pem"
+# The same authority, if it were one for signing programs only.
+quiet openssl req -x509 -key "$pki/ca.key" -days 2 -subj "/CN=Scry test authority" -addext "extendedKeyUsage = codeSigning" -out "$pki/signer.pem"
 # certificate FILE NAMES DATES...
 certificate() {
   echo "subjectAltName = $2" > "$pki/$1.ext"
@@ -76,6 +79,16 @@ done
 read -r port tls wrong expired silent <<< "$ports"
 base=http://127.0.0.1:$port
 secure=https://127.0.0.1:$tls
+
+# listed LIST NAME COMMAND...: runs it while Windows has that certificate on its list.
+listed() {
+  local list=$1 name=$2 code=0
+  shift 2
+  quiet certutil -f -addstore "$list" "$pki/$name.pem" || return 1
+  "$@" || code=$?
+  quiet certutil -delstore "$list" "$(openssl x509 -in "$pki/$name.pem" -noout -fingerprint -sha1 | sed 's/.*=//; s/://g')" || return 1
+  return $code
+}
 
 failed=0
 ok() { echo "ok    $1"; }
@@ -206,6 +219,21 @@ untrusted "a certificate for another name" "for another name" "https://127.0.0.1
 untrusted "an expired certificate" "has expired" "https://127.0.0.1:$expired/index.html"
 refused "a certificate file that is not there" "cannot read the certificate file" \
   --allow-private --ca-file "$pki/none.pem" "$secure/index.html"
+has "SCRY_CA_FILE is as good as --ca-file" "Fish & chips" "$(SCRY_CA_FILE=$pki/ca.pem run "$secure/index.html")"
+has "--ca-file wins over it" "Fish & chips" "$(SCRY_CA_FILE=$pki/none.pem trusted "$secure/index.html")"
+SCRY_CA_FILE=$pki/none.pem refused "one that is not there" "cannot read the certificate file" --allow-private "$secure/index.html"
+SCRY_CA_FILE='' refused "an empty one is none" "not from a trusted authority" --allow-private "$secure/index.html"
+SCRY_CA_FILE=$pki/ca.pem refused "it opens no private address" "private address" "$secure/index.html"
+# Windows keeps a list of its own. A test of that changes the whole machine for a moment, so it has to be asked for.
+if [ -n "$windows" ] && [ -z "${SCRY_TEST_STORE:-}" ]; then
+  echo "skip  the checks of Windows' own list need an administrator, and SCRY_TEST_STORE=1"
+elif [ -n "$windows" ]; then
+  has "an authority that Windows trusts" "Fish & chips" "$(listed Root ca run "$secure/index.html")"
+  listed Root ca refused "and still not for another name" "for another name" --allow-private "https://127.0.0.1:$wrong/index.html"
+  listed Root ca listed Disallowed ca refused "not one that Windows also refuses" "not from a trusted authority" --allow-private "$secure/index.html"
+  listed Root signer refused "nor one for signing programs only" "not from a trusted authority" --allow-private "$secure/index.html"
+  refused "nor one that Windows trusts no more" "not from a trusted authority" --allow-private "$secure/index.html"
+fi
 refused "https: private addresses are refused" "private address" --ca-file "$pki/ca.pem" "$secure/index.html"
 refused "https: private names are refused" "private address" --ca-file "$pki/ca.pem" "https://localhost:$tls/"
 has "https: a short reply is marked" "cut short" "$(trusted "$secure/short")"
