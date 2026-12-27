@@ -1,0 +1,138 @@
+# Builds the native Windows program with rustc, and tests it and the plugin on Windows itself.
+# The proof check is not run here: it is for the Linux program, and needs a larger machine.
+name: Windows
+
+on:
+  pull_request:
+    paths:
+      - .cargo/**
+      - .gitattributes
+      - .github/workflows/windows.yml
+      - Cargo.*
+      - plugin/**
+      - src/**
+      - tests/**
+      - tls/**
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash # Git Bash, which Claude Code uses too.
+
+env:
+  RUSTUP_TOOLCHAIN: 1.100.1
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - name: Download files as Git for Windows does by default
+        run: git config --global core.autocrlf true
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: No line ending was changed
+        run: |
+          git ls-files --eol | grep -v '^i/lf *w/lf\|^i/none *w/none\|^i/-text *w/-text' && exit 1
+          echo "all as they were committed"
+
+      - name: Build
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          cargo build --release --locked
+          mkdir out
+          cp target/release/scry.exe out/scry-x86_64-windows.exe
+          (cd out && sha256sum --text scry-x86_64-windows.exe | tee scry-x86_64-windows.exe.sha256)
+          if grep -aio 'vcruntime[0-9]*\.dll\|ucrtbase\.dll\|api-ms-win-crt[a-z0-9-]*\.dll' out/scry-x86_64-windows.exe; then
+            echo "it needs a C runtime that a new Windows may not have"; exit 1
+          fi
+
+      - name: Give this machine the public addresses that the tests use
+        run: |
+          for address in 93.184.216.34 93.184.216.35; do
+            netsh interface ipv4 add address "Loopback Pseudo-Interface 1" $address 255.255.255.0
+          done
+
+      # Among these: Scry must refuse this machine's own address, however public it looks. If that fails
+      # on Windows, do not release for it.
+      - name: Test the program
+        run: |
+          tests/test.sh out/scry-x86_64-windows.exe 2>&1 | tee test.log
+          if grep '^skip' test.log; then echo "every check has to run here"; exit 1; fi
+
+      - name: Without the own-address check, those tests fail
+        run: |
+          sed -i 's/ || is_own(address\.ip()))/)/' src/main.rs
+          if git diff --quiet src/main.rs; then echo "the check is not where this looks for it"; exit 1; fi
+          cargo build --release --locked
+          tests/test.sh target/release/scry.exe > broken.log 2>&1 || true
+          git checkout -q src/main.rs
+          grep '^FAIL' broken.log | cut -c1-120
+          for name in "this machine's public address" "its second public address" "its public address"; do
+            grep -q "^FAIL  $name is refused" broken.log
+          done
+          [ "$(grep -c '^FAIL' broken.log)" = 3 ]
+
+      - name: Install the plugin with Claude Code
+        env:
+          CLAUDE_CONFIG_DIR: ${{ runner.temp }}\claude
+          FROM: ${{ github.server_url }}/${{ github.event.pull_request.head.repo.full_name || github.repository }}.git#${{ github.head_ref || github.ref_name }}
+        run: |
+          npm install --global --no-audit --no-fund @anthropic-ai/claude-code@2.1.358
+          claude plugin marketplace add "$FROM"
+          claude plugin install scry@scry
+          wrapper=$(find "$CLAUDE_CONFIG_DIR/plugins/cache" -path '*/bin/scry')
+          echo "INSTALLED=$(dirname "$(dirname "$wrapper")")" >> "$GITHUB_ENV"
+
+      - name: Test the plugin as it was installed
+        run: |
+          diff -r plugin "$INSTALLED"
+          tests/plugin.sh out/scry-x86_64-windows.exe "$INSTALLED" 2>&1 | tee plugin.log
+          if grep '^skip' plugin.log; then echo "every shell has to be tried here"; exit 1; fi
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: scry-x86_64-windows
+          path: out/
+          if-no-files-found: error
+
+  # The program for Linux, as the plugin downloads it, in WSL 2, with the tests of its own version.
+  wsl:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    env:
+      WSL_UTF8: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Ubuntu
+        run: |
+          wsl --version
+          wsl --install --distribution Ubuntu-24.04 --no-launch
+          wsl --list --verbose
+          wsl --distribution Ubuntu-24.04 --user root -- uname -srm
+
+      - name: Run the plugin and the tests
+        run: |
+          wsl --distribution Ubuntu-24.04 --user root -- bash -s << 'END'
+          set -euo pipefail
+          plugin/bin/scry --help || true
+          version=$(sed -n 's/^version=//p' plugin/bin/scry)
+          git clone -q --depth 1 --branch "v$version" https://github.com/cdmx-in/scry "$HOME/released"
+          "$HOME/released/tests/test.sh" "$HOME/.cache/scry/$version/scry" 2>&1 | tee "$HOME/test.log"
+          if grep '^skip' "$HOME/test.log"; then exit 1; fi
+          plugin/bin/scry https://example.com/
+          END
