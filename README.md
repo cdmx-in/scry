@@ -82,7 +82,7 @@ Usage (flags go before the URL; nothing may follow it):
 scry [--allow-private] [--links] [--from N] [--max N] [--find TEXT] [--ca-file PEM] http[s]://host[:port]/path
 ```
 
-`--links` lists the URLs behind the link numbers shown, `--from N` reads on from N characters into the page, `--max N` prints up to N characters in one call (100 to 20,000; 4,000 by default), `--find TEXT` jumps to where the page says TEXT, `--ca-file PEM` also trusts a private certificate authority, and `--allow-private` permits private and local addresses.
+`--links` lists the URLs behind the link numbers shown, `--from N` reads on from N characters into the page, `--max N` prints up to N characters in one call (100 to 20,000; 4,000 by default) as long as they fit in 21,000 bytes, `--find TEXT` jumps to where the page says TEXT, `--ca-file PEM` also trusts a private certificate authority, and `--allow-private` permits private and local addresses. A URL that ends in `#name` starts at that part of the page.
 
 ## 🧭 Status
 
@@ -91,10 +91,11 @@ scry [--allow-private] [--links] [--from N] [--max N] [--find TEXT] [--ca-file P
 | HTTP and HTTPS ([rustls](https://github.com/rustls/rustls), Mozilla's root certificates built in) | JavaScript |
 | Redirects and chunked replies | Clicking and forms |
 | Readable text with numbered links | Cookies and logins |
-| Long pages in parts, with `--from` | Compressed replies |
+| Long pages in parts, from a number, a `#name` or a phrase | Compressed replies |
 | Page text fenced as untrusted, with a random mark | Character sets other than UTF-8 |
 | Private and local addresses refused | A real HTML parser |
 | Size and time limits | Post-quantum key exchange, an MCP server |
+| Text, source code, JSON and XML shown as sent | |
 
 ## 📊 Compared with Obscura
 
@@ -120,8 +121,8 @@ One Scry call is shorter only because it stops at 4,000 characters: its text is 
 - **Proof check, with a condition.** The Rattle build passes its memory-safety proof check, but the verdict is conditional: it takes on trust the TLS crate (rustls with ring) and the calls into it. It does not show that Scry does the right thing, or that it never stops with a panic.
 - **Private addresses are refused:** private, loopback, link-local and this machine's own. Scry connects to the very address it checked, and a public server cannot redirect you inside, even with `--allow-private`. The check goes by the address alone, so it cannot tell that a public-looking address is yours behind NAT, or a neighbour on your IPv6 network.
 - **Certificates** are checked for issuer, name and dates, against the built-in roots and any `--ca-file`. Revocation is not checked.
-- **Page text is untrusted.** It is fenced with a random mark the page cannot guess. This reduces prompt injection but does not remove it: treat everything inside the fence, and error messages that quote a server, as untrusted.
-- **Limits:** 4 MiB read per reply; about 4,000 characters of text, and as many of links, per call; five redirects; 30 seconds of network waiting, and a hard stop at 35 that covers slow name lookups.
+- **Page text is untrusted.** It is fenced with a random mark the page cannot guess, and its control and invisible characters are dropped. A page cannot fake a link number: its own `{7}` is printed as `{7 }`, and what is not HTML has none, as the first line says. Text that a browser would hide is printed too. The fence reduces prompt injection but does not remove it: treat everything inside the fence, and error messages that quote a server, as untrusted.
+- **Limits:** 4 MiB read per reply; about 4,000 characters of text, and as many of links, per call, or 25,000 bytes together with `--max`; five redirects; 30 seconds of network waiting, and a hard stop at 35 that covers slow name lookups.
 
 Rattle is an unmaintained research preview that has not been security audited. Treat Scry as experimental.
 

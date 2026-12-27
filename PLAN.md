@@ -84,7 +84,7 @@ Use a separate repo that points at Rattle with `local_path_override`, as `R/ratt
 
 **Left out of v1:** JavaScript, CDP, CSS and layout, screenshots, PDF, HTTP/2, brotli, tabs, proxies, stealth.
 - CDP is not needed. Puppeteer/Playwright compatibility adds round trips and serves neither goal.
-- When a page has scripts, output says `js: not run`, so an empty SPA never looks like success.
+- When a page has scripts and almost no text, output says `js: not run`, so an empty SPA never looks like success.
 
 **One tool, `browse(do, max?)`,** with one step per line:
 

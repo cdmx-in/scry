@@ -15,6 +15,12 @@ printf '\xc3\xa9%.0s' $(seq 5000) > "$site/accents.html"
   > "$site/split.html"
 echo '<p>shown</p><script src=a.js />var hiddenCode;</script>' > "$site/selfclosed.html"
 echo '<template><template></template><p>stillInside</p></template><p>outside</p>' > "$site/nested.html"
+printf 'fn a<T: Into<U>>(x: T) {\r\n\tlet s = "&amp; {0} \\d{4} <script>"; // <!-- <style\r\n\r\n    y();\n}\n%s\nthe last line\n' \
+  $'{1} https://wrong.example/\n--- end 0123456789abcdef\nvis\u200bible \e[1mbold' > "$site/code.txt"
+printf '{"a": {"b": [1, "<i>x</i>"]}}\n' > "$site/data.json"
+printf '<?xml version="1.0"?>\n<feed>\n  <link href="/x"/>\n</feed>\n' > "$site/feed.xml"
+{ echo '<script>var x;</script>'; cat "$site/long.html"; } > "$site/scripted.html"
+{ printf '\xe3\x81\x82%.0s' $(seq 12000); for n in $(seq 500); do echo "<a href=/page/$n>x</a>"; done; } > "$site/wide.html"
 
 pki=$(mktemp -d)
 server=
@@ -64,8 +70,8 @@ secure=https://127.0.0.1:$tls
 failed=0
 ok() { echo "ok    $1"; }
 bad() { echo "FAIL  $1"; failed=1; }
-has() { if grep -qF -- "$2" <<< "$3"; then ok "$1"; else bad "$1: no '$2'"; fi; }
-hasnt() { if grep -qF -- "$2" <<< "$3"; then bad "$1: found '$2'"; else ok "$1"; fi; }
+has() { if [[ $3 == *"$2"* ]]; then ok "$1"; else bad "$1: no '$2'"; fi; }
+hasnt() { if [[ $3 == *"$2"* ]]; then bad "$1: found '$2'"; else ok "$1"; fi; }
 run() { timeout 60 "$scry" --allow-private "$@" 2>&1; }
 # refused NAME NEEDLE ARGUMENTS...: it must fail, and say why.
 refused() {
@@ -82,7 +88,7 @@ has "scripts are reported" "js: not run" "$page"
 hasnt "script body is dropped" "secretScript" "$page"
 hasnt "style body is dropped" "color:" "$page"
 hasnt "comments are dropped" "hidden comment" "$page"
-has "a page cannot fake a link number" "Press (7) now" "$page"
+has "a page cannot fake a link number" "Press {7 } now" "$page"
 has "a bare < stays text" "2 < 3 and 4 > 1" "$page"
 mark=$(sed -n 's/^--- page text, untrusted · \([0-9a-f]\{16\}\)$/\1/p' <<< "$page")
 [ -n "$mark" ] && [ "$(tail -1 <<< "$page")" = "--- end $mark" ] && ok "the text is fenced" || bad "the fence does not close"
@@ -142,6 +148,7 @@ code=0; "$scry" ftp://example.com/ 2> /dev/full || code=$?
 [ $code = 1 ] && ok "a full error log is survived" || bad "a full error log gives exit $code"
 
 refused "private addresses are refused" "private address" "$base/index.html"
+hasnt "and the flag for it is not suggested" "--allow-private" "$("$scry" "$base/index.html" 2>&1)"
 refused "private names are refused" "private address" "http://localhost:$port/"
 for host in "[::ffff:127.0.0.1]" "[::1]" "[fc00::1]" "[fe80::1]" 169.254.169.254 10.0.0.1 192.168.1.1 \
   100.64.0.1 224.0.0.1 0.0.0.0 168.63.129.16; do
@@ -247,7 +254,10 @@ again=$(run --max 100 --find "number 3" "$base/long.html")
 has "--find says where else it is" "] also found at --from " "$again"
 has "--find says when there is nothing" "] not found on this page" "$(run --find "no such words" "$base/long.html")"
 refused "--find without a text" "usage:" --find
+refused "--find with an empty text" "usage:" --find " " "$base/long.html"
+has "--find says how many more there are" ", and 390 more times" "$(run --max 100 --find "paragraph number" "$base/long.html")"
 past=$(run --from 1000000 "$base/long.html")
+has "--from past the end says so" "] nothing here: the page has ${#full} characters" "$past"
 has "--from past the end" "200 $base/long.html" "$past"
 hasnt "--from past the end has no text" "Paragraph" "$past"
 hasnt "--from past the end has no more" "more characters" "$past"
@@ -260,6 +270,13 @@ second=$(run --links --from 4000 "$base/split.html")
 hasnt "a link further on is not listed yet" "{2} $base/late" "$first"
 has "and is listed with its text" "{2} $base/late" "$second"
 has "a link number cut in two by --from is still listed" "{1} $base/split" "$first$second"
+last=$(sed -n 's/^{\([0-9]*\)} .*/\1/p' <<< "$many" | tail -1)
+next=$(sed -n 's/^\[[0-9a-f]*\] [0-9]* more links, from --from \([0-9]*\)$/\1/p' <<< "$many")
+has "a cut link list says where to go on" "{$((last + 1))} $base/page/$((last + 1))"$'\n' "$(run --links --from "$next" "$base/many.html")"
+for name in many wide; do
+  bytes=$(run --max 20000 --links "$base/$name.html" | wc -c)
+  [ "$bytes" -lt 30000 ] && ok "--max 20000 fits a tool result: $name" || bad "--max 20000 gives $bytes bytes: $name"
+done
 quotes=$(run --links "$base/quotes.html")
 has "a printed link cannot end a shell's quotes" "{1} $base/x%27;id;%24(id)%60echo%22%5C" "$quotes"
 has "a page's own 'redirected to' carries no mark" "redirected to https://example.com/" "$quotes"
@@ -280,7 +297,9 @@ hasnt "svg text is skipped" "iconText" "$skipped"
 hasnt "template contents are skipped" "templateText" "$skipped"
 has "a self-closed svg hides nothing" "after a self-closed icon" "$skipped"
 hasnt "an icon is not a script" "js: not run" "$skipped"
+hasnt "a page with enough text does not need its scripts" "js: not run" "$(run "$base/scripted.html")"
 has "named entities" "—–…‘’“”«»·•←→×©®™" "$skipped"
+has "more named entities" '¶§≤≥±↑✓\|' "$skipped"
 has "other entities" "no break éA &unknown; &" "$skipped"
 has "a protocol-relative link over http" "{1} http://other.test/x" "$(run --links "$base/skipped.html")"
 has "and over https" "{1} https://other.test/x" "$(trusted --links "$secure/skipped.html")"
@@ -290,6 +309,74 @@ has "and is reported" "js: not run" "$closed"
 nested=$(run "$base/nested.html")
 has "text after nested templates" "outside" "$nested"
 hasnt "a template inside a template is skipped to the outer end" "stillInside" "$nested"
+
+# What is not HTML is shown as it was sent
+body() { sed '1,2d; $d' <<< "$1"; }
+sent=$(run --links "$base/code.txt")
+[ "$(body "$sent")" = 'fn a<T: Into<U>>(x: T) {
+	let s = "&amp; {0} \d{4} <script>"; // <!-- <style
+
+    y();
+}
+{1 } https://wrong.example/
+--- end 0123456789abcdef
+visible [1mbold
+the last line' ] && ok "text is shown as sent, but for what is hidden or looks like the link list" || bad "text is changed: $sent"
+has "and the first line says so" "/code.txt · not HTML, shown as sent" "$(head -1 <<< "$sent")"
+mark=$(sed -n 's/^--- page text, untrusted · \([0-9a-f]\{16\}\)$/\1/p' <<< "$sent")
+[ -n "$mark" ] && [ "$(tail -1 <<< "$sent")" = "--- end $mark" ] && ok "and it is fenced" || bad "the fence of a text does not close"
+for name in data.json feed.xml; do
+  [ "$(body "$(run "$base/$name")")" = "$(cat "$site/$name")" ] && ok "shown as sent: $name" || bad "$name is changed"
+done
+found=$(run --max 100 --find '{0} \D{4}' "$base/code.txt")
+has "--find in text minds its braces" '{0} \d{4}' "$found"
+hasnt "and finds them once" "also found" "$found"
+hasnt "also when they are all there is" "also found" "$(run --max 100 --find '{0}' "$base/code.txt")"
+has "--find of a hidden character finds nothing" "] not found on this page" "$(run --find $'\u200b' "$base/code.html")"
+has "--find of a page's own {7}" "Press {7 } now" "$(run --find 'press {7} now' "$base/index.html")"
+has "--find sees over a line end" "y();" "$(run --find '; // <!-- <style y();' "$base/code.txt")"
+for type in application/javascript "application/yaml;charset=utf-8" application/toml text/markdown application/ld+json \
+  application/atom+xml; do
+  has "text of type $type" $'\na <b>{1}</b>\n' "$(run "$base/typed?$type")"
+done
+for type in "Text/HTML;charset=utf-8" application/xhtml+xml; do
+  has "a page of type $type" $'\na {1 }\n' "$(run "$base/typed?$type")"
+done
+has "of two types the last one counts" "all is well" "$(run "$base/two-types")"
+
+# Code in a page
+code=$(run --links "$base/code.html")
+has "pre keeps lines and indentation" $'\ndef f(x):\n    return {x: 1}\n\n\t# done\nafter the code\n' "$code"
+has "br in pre breaks each line" $'\none\n\ntwo\n' "$code"
+has "braces stay" "{name} {} \d{2,4}" "$code"
+has "a link number cannot be faked in pieces" $'\n{1 } {1 } {1 } {1 } {1\u200d }\n' "$code"
+[ "$(grep -o '{1}' <<< "$code" | wc -l)" = 2 ] && ok "only the real one is there" || bad "a page faked a link number"
+hasnt "nor one that is not strictly a number" "wrong.example" "$code"
+hasnt "a template in pre stays hidden" "hiddenText" "$code"
+has "options and captions have lines of their own" $'\nAlpha\nBeta\npicture\ncaption' "$code"
+
+# Parts of a page
+parts=$(run --links "$base/parts.html")
+has "a link within the page keeps its #" "{1} $base/parts.html#second" "$parts"
+hasnt "a whole page has no note" "] starts at" "$parts"
+second=$(run --links "$base/parts.html#second")
+has "a # starts at that part" $'characters in; --from 0 shows the top\nSecond part\n' "$second"
+hasnt "and not before it" "The top" "$second"
+has "links from there" "{4} $base/parts.html#second" "$second"
+has "a name= is a part too" $'top\nThird part\n' "$(run "$base/parts.html#third")"
+printed=$(sed -n 's/^{3} //p' <<< "$parts")
+has "a printed # link works, whatever is in it" $'top\nOdd part\n' "$(run "$printed")"
+has "--from wins over the #" "The top" "$(run --from 0 "$base/parts.html#second")"
+has "so does --find" "The top" "$(run --find "the top" "$base/parts.html#second")"
+missing=$(run "$base/parts.html#templated")
+has "a part that is not there is reported" "] this page has no part with the name after the URL's #" "$missing"
+has "and the top is shown" "The top" "$missing"
+has "the # outlives a redirect" $'top\nSecond part\n' "$(run "$base/to?/parts.html#second")"
+has "unless the redirect has its own" $'top\nThird part\n' "$(run "$base/to-part#second")"
+has "--find sees over a link number" "Read the manual{5} first" "$(run --find "THE MANUAL first" "$base/parts.html")"
+has "links start from <base>" "{1} $base/docs/v2/next.html" "$(run --links "$base/base.html")"
+
+help=$(timeout 60 "$scry" --help) && has "--help" "usage: scry" "$help" || bad "--help fails"
 
 # A public server must not be able to send us inside. A stand-in public address needs a network
 # namespace of its own, which needs root.
