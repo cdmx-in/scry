@@ -33,7 +33,7 @@ if ! matches "$dir/scry"; then
   if command -v curl >/dev/null; then
     curl -fsSL --connect-timeout 20 --max-time 300 -o "$new" "$url"
   elif command -v wget >/dev/null; then
-    wget -q --timeout=60 -O "$new" "$url"
+    wget -q --timeout=60 --tries=2 -O "$new" "$url"
   else
     die "curl or wget is needed to download $url"
   fi || die "download failed: $url"
