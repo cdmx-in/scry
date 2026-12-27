@@ -48,3 +48,17 @@ register_toolchains(
     "@rust_toolchains//:all",
     dev_dependency = True,
 )
+
+# The Rust crates under tls/, at the versions in tls/Cargo.lock.
+crate = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate")
+# Keeps the build folder's path out of the program.
+crate.annotation(
+    build_script_env = {"CFLAGS": "-ffile-prefix-map=$${pwd}=."},
+    crate = "ring",
+)
+crate.from_cargo(
+    name = "crates",
+    cargo_lockfile = "//tls:Cargo.lock",
+    manifests = ["//tls:Cargo.toml"],
+)
+use_repo(crate, "crates")

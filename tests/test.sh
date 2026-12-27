@@ -1,5 +1,6 @@
 #!/bin/bash
 # Runs a built scry against pages served on loopback.  Usage: tests/test.sh path/to/scry
+# Needs python3 and openssl. The certificates are made anew for each run.
 set -euo pipefail
 scry=$(realpath "$1")
 here=$(cd "$(dirname "$0")" && pwd)
@@ -9,16 +10,56 @@ cp -r "$here/pages/." "$site"
 { for n in $(seq 3000); do echo "<a href=/page/$n></a>"; done; } > "$site/many.html"
 echo '<p>a file with a space</p>' > "$site/a b.html"
 
-python3 -I -u "$here/server.py" "$site" > "$site.log" 2>&1 &
+printf '\xc3\xa9%.0s' $(seq 5000) > "$site/accents.html"
+{ printf 'a%.0s' $(seq 3998); echo '<a href=/split>z</a>'; printf 'b%.0s' $(seq 100); echo '<a href=/late>later</a>'; } \
+  > "$site/split.html"
+echo '<p>shown</p><script src=a.js />var hiddenCode;</script>' > "$site/selfclosed.html"
+echo '<template><template></template><p>stillInside</p></template><p>outside</p>' > "$site/nested.html"
+
+pki=$(mktemp -d)
+server=
+trap '[ -z "$server" ] || kill $server; rm -rf "$site" "$pki" "$site.log" "$site.err"' EXIT
+
+# A throwaway authority, and what it signs: a good certificate, one for another name, an old one.
+quiet() { local output; output=$("$@" 2>&1) || { echo "$output"; return 1; }; }
+cat > "$pki/ca.cnf" << END
+[ca]
+default_ca = test
+[test]
+database = $pki/index.txt
+new_certs_dir = $pki
+serial = $pki/serial
+default_md = sha256
+policy = names
+[names]
+commonName = supplied
+END
+: > "$pki/index.txt"
+echo 01 > "$pki/serial"
+key=(-newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes)
+quiet openssl req -x509 "${key[@]}" -days 2 -subj "/CN=Scry test authority" -keyout "$pki/ca.key" -out "$pki/ca.pem"
+# certificate FILE NAMES DATES...
+certificate() {
+  echo "subjectAltName = $2" > "$pki/$1.ext"
+  quiet openssl req "${key[@]}" -subj "/CN=$1" -keyout "$pki/$1.key" -out "$pki/$1.csr"
+  quiet openssl ca -batch -notext -config "$pki/ca.cnf" -cert "$pki/ca.pem" -keyfile "$pki/ca.key" \
+    -extfile "$pki/$1.ext" -in "$pki/$1.csr" -out "$pki/$1.pem" "${@:3}"
+}
+certificate good DNS:localhost,IP:127.0.0.1,IP:93.184.216.34 -days 2
+certificate wrong DNS:other.test -days 2
+certificate expired IP:127.0.0.1 -startdate 20200101000000Z -enddate 20200102000000Z
+
+python3 -I -u "$here/server.py" 127.0.0.1 0 "$site" "$pki/good" "$pki/wrong" "$pki/expired" > "$site.log" 2>&1 &
 server=$!
-trap 'kill $server; rm -rf "$site" "$site.log" "$site.err"' EXIT
-port=
+ports=
 for _ in $(seq 50); do
-  port=$(head -1 "$site.log")
-  [ -n "$port" ] && break
+  ports=$(head -1 "$site.log")
+  [ -n "$ports" ] && break
   sleep 0.1
 done
+read -r port tls wrong expired silent <<< "$ports"
 base=http://127.0.0.1:$port
+secure=https://127.0.0.1:$tls
 
 failed=0
 ok() { echo "ok    $1"; }
@@ -74,12 +115,11 @@ has "redirects are followed" "redirected to $base/docs/" "$moved"
 has "only the typed URL is outside the fence" "200 $base/docs" "$(head -1 <<< "$moved")"
 hasnt "the redirect target is not outside it" "$base/docs/" "$(head -1 <<< "$moved")"
 has "a redirect with a space" "a file with a space" "$(run "$base/to-space")"
-refused "a redirect to HTTPS says so" "needs HTTPS" --allow-private "$base/to-https"
+refused "a redirect to another scheme" "not a web address" --allow-private "$base/to-ftp"
 refused "compressed pages" "compressed" --allow-private "$base/gzip"
 refused "pages that are not text" "not a text page" --allow-private "$base/image"
 refused "an office file is not text" "not a text page" --allow-private "$base/docx"
 refused "binary without a type" "binary data" --allow-private "$base/untyped"
-refused "chunked replies" "chunks" --allow-private "$base/chunked"
 has "a short reply is marked" "cut short" "$(run "$base/short")"
 started=$SECONDS
 held=$(run "$base/held")
@@ -98,7 +138,7 @@ code=$( { { sleep 0.3; run "$base/long.html" > /dev/fd/4; echo $? >&3; } 4>&1 | 
 [ "$code" = 0 ] && ok "a closed pipe is fine" || bad "a closed pipe gives exit $code"
 code=0; "$scry" --allow-private "$base/index.html" > /dev/full 2> "$site.err" || code=$?
 [ $code = 1 ] && grep -q "cannot write" "$site.err" && ok "a full disk is reported" || bad "a full disk gives exit $code"
-code=0; "$scry" https://example.com/ 2> /dev/full || code=$?
+code=0; "$scry" ftp://example.com/ 2> /dev/full || code=$?
 [ $code = 1 ] && ok "a full error log is survived" || bad "a full error log gives exit $code"
 
 refused "private addresses are refused" "private address" "$base/index.html"
@@ -106,8 +146,9 @@ refused "private names are refused" "private address" "http://localhost:$port/"
 for host in "[::ffff:127.0.0.1]" "[::1]" "[fc00::1]" "[fe80::1]" 169.254.169.254 10.0.0.1 192.168.1.1 \
   100.64.0.1 224.0.0.1 0.0.0.0 168.63.129.16; do
   refused "refused: $host" "private address" "http://$host:$port/"
+  refused "refused over https: $host" "private address" "https://$host:$tls/"
 done
-refused "https is refused for now" "only http://" https://example.com/
+refused "other schemes are refused" "only http:// and https://" ftp://example.com/
 refused "header injection is refused" "control characters" $'http://example.com/\r\nX: y'
 refused "an argument that is not UTF-8" "not UTF-8" $'http://\xff/'
 refused "unknown options" "usage:" --link "$base/index.html"
@@ -115,10 +156,130 @@ refused "a flag after the URL" "usage:" "$base/index.html" --allow-private
 refused "a URL that is too long" "too long" "http://example.com/$(printf 'a%.0s' $(seq 3000))"
 has "braces in a link are escaped" "{8} $base/x%7B2%7D" "$tricks"
 
+# HTTPS
+trusted() { run --ca-file "$pki/ca.pem" "$@"; }
+# untrusted NAME NEEDLE URL: refused over TLS, with --allow-private and the test authority.
+untrusted() { refused "$1" "$2" --allow-private --ca-file "$pki/ca.pem" "$3"; }
+page=$(trusted "$secure/index.html")
+has "https: status line" "200 $secure/index.html" "$page"
+has "https: page text" "Fish & chips cost < 5." "$page"
+hasnt "https: no close_notify after the whole length is fine" "cut short" "$page"
+has "https: links keep the scheme" "{1} $secure/docs" "$(trusted --links "$secure/index.html")"
+has "https: a host name is checked too" "Fish & chips" "$(trusted "https://localhost:$tls/index.html")"
+has "https: the Host header has the port" "Host: 127.0.0.1:$tls" "$(trusted "$secure/host")"
+has "https: a relative redirect stays" "redirected to $secure/docs/" "$(trusted "$secure/docs")"
+moved=$(trusted "$base/to?$secure/index.html")
+has "a redirect from http to https" "redirected to $secure/index.html" "$moved"
+has "and the page arrives" "Fish & chips" "$moved"
+moved=$(trusted "$secure/to?$base/index.html")
+has "a redirect from https to http" "redirected to $base/index.html" "$moved"
+has "and that page arrives" "Fish & chips" "$moved"
+refused "an unknown authority is refused" "not from a trusted authority" --allow-private "$secure/index.html"
+refused "also after a redirect" "not from a trusted authority" --allow-private "$base/to?$secure/index.html"
+untrusted "a certificate for another name" "for another name" "https://127.0.0.1:$wrong/index.html"
+untrusted "an expired certificate" "has expired" "https://127.0.0.1:$expired/index.html"
+refused "a certificate file that is not there" "cannot read the certificate file" \
+  --allow-private --ca-file "$pki/none.pem" "$secure/index.html"
+refused "https: private addresses are refused" "private address" --ca-file "$pki/ca.pem" "$secure/index.html"
+refused "https: private names are refused" "private address" --ca-file "$pki/ca.pem" "https://localhost:$tls/"
+has "https: a short reply is marked" "cut short" "$(trusted "$secure/short")"
+abrupt=$(trusted "$secure/no-length")
+has "https: a reply with no length is read" "ends when the connection does" "$abrupt"
+has "https: an end without close_notify is marked" "cut short" "$abrupt"
+goodbye=$(trusted "$secure/goodbye")
+has "https: a reply ended by close_notify" "ends properly" "$goodbye"
+hasnt "https: close_notify is not marked" "cut short" "$goodbye"
+hasnt "http: an end without a length is not marked" "cut short" "$(run "$base/no-length")"
+started=$SECONDS
+untrusted "a silent TLS handshake is given up" "too slow" "https://127.0.0.1:$silent/"
+[ $((SECONDS - started)) -le 15 ] && ok "within the time limit" || bad "it took $((SECONDS - started)) seconds"
+
+# Chunked replies
+# whole NAME NEEDLE OUTPUT: the text is there, and not marked as cut. part: there, and marked.
+whole() { has "$1" "$2" "$3"; hasnt "$1: not marked as cut" "cut short" "$3"; }
+part() { has "$1" "$2" "$3"; has "$1: marked as cut" "cut short" "$3"; }
+whole "chunks are put together" "in chunks, put back together" "$(run "$base/chunked")"
+whole "chunk extensions and a trailer" "chunks with extensions and more" "$(run "$base/chunked-ext")"
+whole "https: chunks" "in chunks, put back together" "$(trusted "$secure/chunked")"
+whole "https: a trailer and no close_notify" "chunks with extensions and more" "$(trusted "$secure/chunked-ext")"
+part "a reply cut mid-chunk" "only the first half" "$(run "$base/chunked-cut")"
+part "https: a reply cut mid-chunk" "only the first half" "$(trusted "$secure/chunked-cut")"
+part "a reply with no last chunk" "no last chunk" "$(run "$base/chunked-unfinished")"
+part "a chunk size too large to be true" "a size too large" "$(run "$base/chunked-huge")"
+refused "a broken chunk size" "chunks are broken" --allow-private "$base/chunked-broken"
+refused "another transfer coding" "sent as gzip" --allow-private "$base/coded"
+refused "a coding under the chunks" "sent as gzip," --allow-private "$base/coded-chunked"
+whole "the identity coding" "as it is" "$(run "$base/identity")"
+started=$SECONDS
+whole "a held chunked connection" "held" "$(run "$base/chunked-held")"
+[ $((SECONDS - started)) -lt 8 ] && ok "it stops at the last chunk" || bad "it waited for the server to close"
+whole "data that looks like the last chunk" "before 0 after" "$(run "$base/chunked-pause")"
+
+# --from
+full=$(echo Long; for n in $(seq 400); do echo "Paragraph number $n."; done)
+has "a long page says where to read on" "] $((${#full} - 4000)) more characters, from --from 4000" "$long"
+has "and so does the next part" "] $((${#full} - 8000)) more characters, from --from 8000" \
+  "$(run --from 4000 "$base/long.html")"
+# read_on URL: the whole text, one output after another, as the hints say.
+read_on() {
+  local from=0 output parts=0
+  while [ -n "$from" ] && [ $parts -lt 20 ]; do
+    output=$(run --from "$from" "$1")
+    sed '1,2d; /^\[[0-9a-f]*\] [0-9]* more characters/d; /^--- end /d' <<< "$output"
+    from=$(sed -n 's/^\[[0-9a-f]*\] [0-9]* more characters, from --from \([0-9]*\)$/\1/p' <<< "$output")
+    parts=$((parts + 1))
+  done
+}
+[ "$(read_on "$base/long.html" | tr -d '\n')" = "$(tr -d '\n' <<< "$full")" ] &&
+  ok "--from reads the whole text, nothing lost or repeated" || bad "the parts do not add up to the text"
+past=$(run --from 1000000 "$base/long.html")
+has "--from past the end" "200 $base/long.html" "$past"
+hasnt "--from past the end has no text" "Paragraph" "$past"
+hasnt "--from past the end has no more" "more characters" "$past"
+has "the largest --from" "200 $base/long.html" "$(run --from 18446744073709551615 "$base/long.html")"
+has "--from counts characters, not bytes" "] 1000 more characters, from --from 4000" "$(run "$base/accents.html")"
+left=$(run --from 4000 "$base/accents.html" | grep -o "$(printf '\xc3\xa9')" | wc -l)
+[ "$left" -eq 1000 ] && ok "the rest is there" || bad "$left characters are left, not 1000"
+first=$(run --links "$base/split.html")
+second=$(run --links --from 4000 "$base/split.html")
+hasnt "a link further on is not listed yet" "{2} $base/late" "$first"
+has "and is listed with its text" "{2} $base/late" "$second"
+has "a link number cut in two by --from is still listed" "{1} $base/split" "$first$second"
+quotes=$(run --links "$base/quotes.html")
+has "a printed link cannot end a shell's quotes" "{1} $base/x%27;id;%24(id)%60echo%22%5C" "$quotes"
+has "a page's own 'redirected to' carries no mark" "redirected to https://example.com/" "$quotes"
+hasnt "and so does not pass for scry's" "] redirected to" "$quotes"
+for value in x -1 1.5 "" 99999999999999999999; do
+  refused "--from '$value'" "usage:" --from "$value" "$base/index.html"
+done
+refused "--from without a number" "usage:" --from
+refused "--ca-file without a file" "usage:" --ca-file
+refused "--from after the URL" "usage:" "$base/index.html" --from 1
+refused "--ca-file after the URL" "usage:" "$base/index.html" --ca-file ca.pem
+
+# Skipped elements and named entities
+skipped=$(run "$base/skipped.html")
+has "text before an icon" "before" "$skipped"
+hasnt "svg title is skipped" "iconTitle" "$skipped"
+hasnt "svg text is skipped" "iconText" "$skipped"
+hasnt "template contents are skipped" "templateText" "$skipped"
+has "a self-closed svg hides nothing" "after a self-closed icon" "$skipped"
+hasnt "an icon is not a script" "js: not run" "$skipped"
+has "named entities" "—–…‘’“”«»·•←→×©®™" "$skipped"
+has "other entities" "no break éA &unknown; &" "$skipped"
+has "a protocol-relative link over http" "{1} http://other.test/x" "$(run --links "$base/skipped.html")"
+has "and over https" "{1} https://other.test/x" "$(trusted --links "$secure/skipped.html")"
+closed=$(run "$base/selfclosed.html")
+hasnt "a script written as <script/> is still dropped" "hiddenCode" "$closed"
+has "and is reported" "js: not run" "$closed"
+nested=$(run "$base/nested.html")
+has "text after nested templates" "outside" "$nested"
+hasnt "a template inside a template is skipped to the outer end" "stillInside" "$nested"
+
 # A public server must not be able to send us inside. A stand-in public address needs a network
 # namespace of its own, which needs root.
 if unshare -n true 2> /dev/null && command -v ip > /dev/null; then
-  unshare -n bash "$here/public.sh" "$scry" "$here/server.py" "$site" || failed=1
+  unshare -n bash "$here/public.sh" "$scry" "$here/server.py" "$site" "$pki" || failed=1
 else
   echo "skip  the public-address checks need root, unshare and ip"
 fi
