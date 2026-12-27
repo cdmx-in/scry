@@ -425,6 +425,7 @@ if [ -n "$windows" ]; then
   fi
 elif unshare -n true 2> /dev/null && command -v ip > /dev/null; then
   unshare -n bash "$here/public.sh" "$scry" "$here/server.py" "$site" "$pki" || failed=1
+  unshare -n bash "$here/neighbours.sh" "$scry" "$here/server.py" "$site" || failed=1
 else
   echo "skip  the public-address checks need root, unshare and ip"
 fi
