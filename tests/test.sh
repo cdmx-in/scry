@@ -1,10 +1,20 @@
 #!/bin/bash
 # Runs a built scry against pages served on loopback.  Usage: tests/test.sh path/to/scry
-# Needs python3 and openssl. The certificates are made anew for each run.
+# Needs python3 and openssl, and on Windows Git Bash. The certificates are made anew for each run.
 set -euo pipefail
 scry=$(realpath "$1")
 here=$(cd "$(dirname "$0")" && pwd)
 site=$(mktemp -d)
+pki=$(mktemp -d)
+windows=
+case $(uname -s) in
+  MINGW* | MSYS*)
+    windows=1
+    # Paths that Windows programs understand too, and arguments passed on as they are written.
+    here=$(cygpath -m "$here") site=$(cygpath -m "$site") pki=$(cygpath -m "$pki")
+    export MSYS2_ARG_CONV_EXCL='*' MSYS_NO_PATHCONV=1
+    ;;
+esac
 cp -r "$here/pages/." "$site"
 { echo '<title>Long</title>'; for n in $(seq 400); do echo "<p>Paragraph number $n.</p>"; done; } > "$site/long.html"
 { for n in $(seq 3000); do echo "<a href=/page/$n></a>"; done; } > "$site/many.html"
@@ -22,9 +32,8 @@ printf '<?xml version="1.0"?>\n<feed>\n  <link href="/x"/>\n</feed>\n' > "$site/
 { echo '<script>var x;</script>'; cat "$site/long.html"; } > "$site/scripted.html"
 { printf '\xe3\x81\x82%.0s' $(seq 12000); for n in $(seq 500); do echo "<a href=/page/$n>x</a>"; done; } > "$site/wide.html"
 
-pki=$(mktemp -d)
 server=
-trap '[ -z "$server" ] || kill $server; rm -rf "$site" "$pki" "$site.log" "$site.err"' EXIT
+trap '[ -z "$server" ] || kill $server; rm -rf "$site" "$pki" "$site.log" "$site.err" "$site.out"' EXIT
 
 # A throwaway authority, and what it signs: a good certificate, one for another name, an old one.
 quiet() { local output; output=$("$@" 2>&1) || { echo "$output"; return 1; }; }
@@ -142,10 +151,13 @@ has "the link list is cut" "more links" "$many"
 # The reader leaves before anything is written.
 code=$( { { sleep 0.3; run "$base/long.html" > /dev/fd/4; echo $? >&3; } 4>&1 | true; } 3>&1 )
 [ "$code" = 0 ] && ok "a closed pipe is fine" || bad "a closed pipe gives exit $code"
-code=0; "$scry" --allow-private "$base/index.html" > /dev/full 2> "$site.err" || code=$?
-[ $code = 1 ] && grep -q "cannot write" "$site.err" && ok "a full disk is reported" || bad "a full disk gives exit $code"
-code=0; "$scry" ftp://example.com/ 2> /dev/full || code=$?
-[ $code = 1 ] && ok "a full error log is survived" || bad "a full error log gives exit $code"
+# Something that takes no output: a full disk, or on Windows a file that is only open for reading.
+if [ -n "$windows" ]; then exec 5< "$here/test.sh"; else exec 5> /dev/full; fi
+code=0; "$scry" --allow-private "$base/index.html" >&5 2> "$site.err" || code=$?
+[ $code = 1 ] && grep -q "cannot write" "$site.err" && ok "output that cannot be written is reported" || bad "output that cannot be written gives exit $code"
+code=0; "$scry" ftp://example.com/ 2>&5 || code=$?
+[ $code = 1 ] && ok "an error log that cannot be written is survived" || bad "an error log that cannot be written gives exit $code"
+exec 5>&-
 
 refused "private addresses are refused" "private address" "$base/index.html"
 hasnt "and the flag for it is not suggested" "--allow-private" "$("$scry" "$base/index.html" 2>&1)"
@@ -157,7 +169,13 @@ for host in "[::ffff:127.0.0.1]" "[::1]" "[fc00::1]" "[fe80::1]" 169.254.169.254
 done
 refused "other schemes are refused" "only http:// and https://" ftp://example.com/
 refused "header injection is refused" "control characters" $'http://example.com/\r\nX: y'
-refused "an argument that is not UTF-8" "not UTF-8" $'http://\xff/'
+if [ -n "$windows" ]; then
+  # Arguments are UTF-16 there, so a broken one has half a surrogate pair. Bash cannot write that.
+  half='import subprocess, sys; sys.exit(subprocess.run([sys.argv[1], "http://\ud800/"]).returncode)'
+  scry=python3 refused "an argument that is not UTF-8" "not UTF-8" -I -c "$half" "$(cygpath -m "$scry")"
+else
+  refused "an argument that is not UTF-8" "not UTF-8" $'http://\xff/'
+fi
 refused "unknown options" "usage:" --link "$base/index.html"
 refused "a flag after the URL" "usage:" "$base/index.html" --allow-private
 refused "a URL that is too long" "too long" "http://example.com/$(printf 'a%.0s' $(seq 3000))"
@@ -378,9 +396,30 @@ has "links start from <base>" "{1} $base/docs/v2/next.html" "$(run --links "$bas
 
 help=$(timeout 60 "$scry" --help) && has "--help" "usage: scry" "$help" || bad "--help fails"
 
+# The same bytes, whatever compiled the program and wherever it runs. If a change to them is meant, run
+# this on the proof-checked build with SCRY_EXPECTED=write, and commit the file.
+{
+  for view in index.html docs/ tricks.html skipped.html quotes.html base.html code.html parts.html parts.html#second \
+    "--from 1000 long.html" "--find 350. long.html" "--from 4950 accents.html" "--max 100 wide.html" code.txt data.json feed.xml; do
+    options=(); case $view in -*) options=(${view% *}) ;; esac
+    echo "== $view"
+    run --links "${options[@]}" "$base/${view##* }" || echo "exit $?"
+  done
+} | sed "s/127\.0\.0\.1:$port/HOST/g; s/[0-9a-f]\{16\}/MARK/g" > "$site.out"
+if [ "${SCRY_EXPECTED:-}" = write ]; then cp "$site.out" "$here/expected.txt"; fi
+cmp "$here/expected.txt" "$site.out" && ok "the output is that of the proof-checked build, byte for byte" ||
+  { bad "the output is not that of the proof-checked build"; diff "$here/expected.txt" "$site.out" | head -20; }
+
 # A public server must not be able to send us inside. A stand-in public address needs a network
-# namespace of its own, which needs root.
-if unshare -n true 2> /dev/null && command -v ip > /dev/null; then
+# namespace of its own, which needs root. Windows has none: see public.sh.
+own='import socket; socket.create_server(("93.184.216.34", 0))'
+if [ -n "$windows" ]; then
+  if python3 -I -c "$own" 2> /dev/null; then
+    bash "$here/public.sh" "$scry" "$here/server.py" "$site" "$pki" || failed=1
+  else
+    echo "skip  the public-address checks need addresses that public.sh says how to add"
+  fi
+elif unshare -n true 2> /dev/null && command -v ip > /dev/null; then
   unshare -n bash "$here/public.sh" "$scry" "$here/server.py" "$site" "$pki" || failed=1
 else
   echo "skip  the public-address checks need root, unshare and ip"

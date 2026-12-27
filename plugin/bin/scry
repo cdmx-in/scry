@@ -1,31 +1,47 @@
 #!/usr/bin/env bash
 # Runs Scry. The release binary is downloaded once, and runs only if its SHA-256 matches
-# release.sha256. SCRY_BINARY names a binary of your own to run instead.
+# release.sha256. SCRY_BINARY names a binary of your own to run instead. On Windows this is for Git
+# Bash, and scry.ps1 for PowerShell.
 set -euo pipefail
+
+die() { echo "scry: $*" >&2; exit 1; }
+version=0.1.0
+system=$(uname -sm)
+case $system in
+  "Linux x86_64") name=scry-x86_64-linux exe=scry ;;
+  MINGW*" x86_64" | MSYS*" x86_64")
+    name=scry-x86_64-windows.exe exe=scry.exe
+    # Git Bash rewrites arguments that look like its own paths, such as --find '/etc'. Only a
+    # certificate file is one.
+    args=("$@")
+    for ((i = 1; i < $#; i++)); do
+      if [ "${args[i - 1]}" = --ca-file ]; then args[i]=$(cygpath -m -- "${args[i]}"); fi
+    done
+    set -- "${args[@]}"
+    export MSYS2_ARG_CONV_EXCL='*' MSYS_NO_PATHCONV=1
+    ;;
+  *) name= ;;
+esac
 
 [ -n "${SCRY_BINARY:-}" ] && exec "$SCRY_BINARY" "$@"
 
-version=0.1.0
-url=https://github.com/cdmx-in/scry/releases/download/v$version/scry-x86_64-linux
-die() { echo "scry: $*" >&2; exit 1; }
-
-system=$(uname -sm)
-[ "$system" = "Linux x86_64" ] || die "only Linux x86_64 is supported, not $system (or set SCRY_BINARY to your own build)"
+[ -n "$name" ] || die "only x86_64 Linux and Windows are supported, not $system (or set SCRY_BINARY to your own build)"
+url=https://github.com/cdmx-in/scry/releases/download/v$version/$name
 # Without this an older processor would stop at a bare "Illegal instruction".
-if [ -r /proc/cpuinfo ] && ! grep -qw avx2 /proc/cpuinfo; then
+if [ "$exe" = scry ] && [ -r /proc/cpuinfo ] && ! grep -qw avx2 /proc/cpuinfo; then
   die "this processor has no AVX2, which the release binary needs"
 fi
 command -v sha256sum >/dev/null || die "sha256sum is needed to check the download"
 
 # CLAUDE_PLUGIN_ROOT is not set here, so the hash is found from this script's own place.
 hashes=$(dirname -- "$(readlink -f -- "$0")")/../release.sha256
-read -r want _ <"$hashes" || true
-[[ ${want:-} =~ ^[0-9a-f]{64}$ ]] || die "release.sha256 holds no hash, so no download can be checked (set SCRY_BINARY to your own build)"
+want=$(while read -r hash file; do if [ "$file" = "$name" ]; then echo "$hash"; fi; done <"$hashes") || true
+[[ $want =~ ^[0-9a-f]{64}$ ]] || die "release.sha256 holds no hash for $name, so there is no release to run (set SCRY_BINARY to your own build)"
 
 dir=${XDG_CACHE_HOME:-$HOME/.cache}/scry/$version
 matches() { echo "$want  $1" | sha256sum -c --status 2>/dev/null; }
 
-if ! matches "$dir/scry"; then
+if ! matches "$dir/$exe"; then
   mkdir -p -- "$dir"
   # A file of its own for each run, then a rename, so that first runs side by side cannot clash.
   new=$(mktemp "$dir/download.XXXXXX")
@@ -39,7 +55,8 @@ if ! matches "$dir/scry"; then
   fi || die "download failed: $url"
   matches "$new" || die "the download does not match release.sha256, so it was not run: $url"
   chmod 755 "$new"
-  mv -f -- "$new" "$dir/scry"
+  # Windows does not replace a program that runs, which is then one that another first run put there.
+  mv -f -- "$new" "$dir/$exe" || matches "$dir/$exe" || die "cannot write $dir/$exe"
 fi
 
-exec "$dir/scry" "$@"
+exec "$dir/$exe" "$@"

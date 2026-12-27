@@ -2,12 +2,19 @@
 # Run by test.sh inside a network namespace of its own: gives this machine a "public" address,
 # to check that neither it nor a server there gets past the address block.
 # Usage: unshare -n bash public.sh path/to/scry path/to/server.py FOLDER CERTIFICATES
+#
+# Windows has no namespaces, so there an administrator adds the addresses to the whole machine first,
+# and removes them after ("delete" for "add", without the mask):
+#   netsh interface ipv4 add address "Loopback Pseudo-Interface 1" 93.184.216.34 255.255.255.0
+#   netsh interface ipv4 add address "Loopback Pseudo-Interface 1" 93.184.216.35 255.255.255.0
 set -euo pipefail
 scry=$1 public=93.184.216.34 ca=$4/ca.pem
-ip link set lo up
-ip addr add $public/24 dev lo
-# A second address in the same subnet: the kernel connects to it from the first one.
-ip addr add 93.184.216.35/24 dev lo
+if [ "$(uname -s)" = Linux ]; then
+  ip link set lo up
+  ip addr add $public/24 dev lo
+  # A second address in the same subnet: the kernel connects to it from the first one.
+  ip addr add 93.184.216.35/24 dev lo
+fi
 log=$(mktemp)
 # Plain on 8000 and TLS on 8001. Then another with TLS on 443, where https goes by default.
 python3 -I -u "$2" 0.0.0.0 8000 "$3" "$4/good" > "$log" 2>&1 &
