@@ -7,7 +7,7 @@ Scry 0.2.0 against [Obscura](https://github.com/h4ckf0r0day/obscura) v0.2.9 on o
 - **Memory:** Scry peaked at 1.8 to 5.2 MiB, Obscura at 28 to 62 MiB.
 - **Time, local static pages:** Scry took 3.3 to 12.1 ms a call, Obscura 13 to 35 ms.
 - **Time, real pages:** Scry was faster on all five that both tools could read.
-- **JavaScript:** Scry **could not read** the page whose text is made by a script. Obscura could.
+- **JavaScript:** Scry (0.2, before it had `--js`) **could not read** the page whose text is made by a script. Obscura could.
 - **Whole long pages:** Scry **loses badly**. Our 879 KB page took Scry 35 calls and 0.43 s, and Obscura one call and 35 ms.
 - **Output size:** one Scry call prints less because it stops at 4,000 characters unless asked for more. Its text is not tighter: over a whole page it was usually longer than Obscura's.
 

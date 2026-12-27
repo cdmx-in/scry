@@ -9,6 +9,7 @@ on:
       - .gitattributes
       - .github/workflows/windows.yml
       - Cargo.*
+      - js/**
       - plugin/**
       - src/**
       - tests/**

@@ -1,0 +1,54 @@
+# Builds Scry for Linux with rustc and runs its tests, those of the jail for page scripts among them.
+# This is not the program that is released: Rattle makes that one, and its proof check needs a larger machine.
+name: Linux
+
+on:
+  pull_request:
+    paths:
+      - .cargo/**
+      - .github/workflows/linux.yml
+      - Cargo.*
+      - js/**
+      - src/**
+      - tests/**
+      - tls/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  RUSTUP_TOOLCHAIN: 1.100.1
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          cargo build --release --locked
+
+      # As root, for the network namespaces.
+      - name: Test the program
+        run: |
+          sudo tests/test.sh target/release/scry 2>&1 | tee test.log
+          if grep '^skip' test.log; then echo "every check has to run here"; exit 1; fi
+
+      - name: The committed script bundle is what its sources make
+        if: ${{ !cancelled() }}
+        run: |
+          js/dom/bundle.sh --check
+          node js/dom/intl-test.mjs js/dom/intl.js
