@@ -1,0 +1,30 @@
+# Builds Scry with rustc, from the sources that Rattle proves for Linux. This is the Windows program,
+# and it has no proof check. For Linux use Bazel (see README.md).
+[workspace]
+members = ["tls"]
+
+[package]
+name = "scry"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[features]
+default = ["cargo"]
+# On in every cargo build, and never in Rattle's: how the sources tell the two apart.
+cargo = []
+
+[dependencies]
+scry_tls = { path = "tls" }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[profile.release]
+panic = "abort"
+# Rattle stops the program on an overflow, where rustc's release builds would go on with a wrong number.
+overflow-checks = true
+lto = true
+codegen-units = 1
+strip = true

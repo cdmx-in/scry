@@ -3,18 +3,21 @@
 
 use std::io::{ErrorKind, Read, Write};
 use std::net::TcpStream;
-use std::os::fd::AsRawFd;
 use std::time::Duration;
 
-#[rust_path = "scry_tls"]
-extern "Rust" {
-    type Tls: Drop;
+// Rattle calls the TLS crate through `conn/tls.rt`, and names the socket by its number, as Rattle's
+// sockets are not that crate's. With the feature "cargo", rustc compiles this file, and uses the crate itself.
+#[cfg(not(feature = "cargo"))]
+mod tls;
+#[cfg(feature = "cargo")]
+use scry_tls as tls;
+#[cfg(feature = "cargo")]
+use tls::open_socket as open;
+use tls::{Tls, error, is_open, receive, send};
 
-    fn open(fd: i32, host: &str, ca_file: &str, millis: u64) -> Tls;
-    fn is_open(tls: &Tls) -> bool;
-    fn error(tls: &Tls) -> &str;
-    fn send(tls: &mut Tls, data: &[u8], millis: u64) -> bool;
-    fn receive(tls: &mut Tls, into: &mut [u8], millis: u64) -> i64;
+#[cfg(not(feature = "cargo"))]
+fn open(socket: &TcpStream, host: &str, ca_file: &str, millis: u64) -> Tls {
+    tls::open(std::os::fd::AsRawFd::as_raw_fd(socket), host, ca_file, millis)
 }
 
 pub struct Conn {
@@ -38,7 +41,7 @@ impl Conn {
     /// Starts TLS on `socket` if `https`, checking the certificate against `host`.
     pub fn new(socket: TcpStream, https: bool, host: &str, ca_file: &str, left: Duration) -> Result<Conn, String> {
         let tls = if https {
-            let tls = open(socket.as_raw_fd(), host, ca_file, millis(left));
+            let tls = open(&socket, host, ca_file, millis(left));
             if !is_open(&tls) {
                 return Err(format!("cannot connect securely: {}", error(&tls)));
             }
