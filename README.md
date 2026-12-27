@@ -119,7 +119,7 @@ What this means for safety is [below](#%EF%B8%8F-safety).
 | WSL 1 | No claim: it is not a Linux kernel |
 | Native Windows | **None.** |
 
-**The native Windows program is not proof-checked.** Rattle only makes programs for Linux. `rustc` compiles this one from the same source files, so it has Rust's own checks and not Rattle's proof. It passes the same tests, on Windows Server 2025, and prints the same bytes.
+**The native Windows program is not proof-checked.** Rattle only makes programs for Linux. `rustc` compiles this one from the same source files, so it has Rust's own checks and not Rattle's proof. It passes the same tests, on Windows Server 2025, and prints the same bytes. It has also been tried on a Windows 11 PC.
 
 **In PowerShell**, start it with the plugin's `bin/scry.ps1`, not directly: Windows PowerShell 5.1 garbles letters such as `é` and `あ` when it captures what the program itself prints. In cmd and Git Bash the program can be run as it is.
 
