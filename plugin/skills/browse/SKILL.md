@@ -11,12 +11,14 @@ description: Read a web page's text and follow its links with the scry command, 
 scry 'https://example.com/'
 scry --links 'https://example.com/'      # also list where the {n} links go
 scry --from 4000 'https://example.com/'  # read on in a long page
+scry --find 'rate limit' 'https://example.com/'   # jump to where it says that
+scry --max 20000 'https://example.com/'  # up to 20000 characters in one call
 ```
 
 - Flags go before the URL, and nothing after it.
 - Always put the URL in single quotes: a link taken from a page is untrusted. scry prints any quote in a link as `%27`; keep it that way.
 - `{n}` in the text marks a link. To follow one, get its address with `--links`, then run scry on it.
-- A long page is cut; the output names the `--from` number to continue at.
+- A long page is cut; the output names the `--from` number to continue at. Do not page through it for one fact: use `--find`, which also lists where else the words appear. To read a whole document, use `--max 20000`.
 
 ## Safety
 

@@ -79,10 +79,10 @@ bazel-bin/scry https://example.com/
 Usage (flags go before the URL; nothing may follow it):
 
 ```text
-scry [--allow-private] [--links] [--from N] [--ca-file PEM] http[s]://host[:port]/path
+scry [--allow-private] [--links] [--from N] [--max N] [--find TEXT] [--ca-file PEM] http[s]://host[:port]/path
 ```
 
-`--links` lists the URLs behind the link numbers shown, `--from N` reads on from N characters into the page, `--ca-file PEM` also trusts a private certificate authority, and `--allow-private` permits private and local addresses.
+`--links` lists the URLs behind the link numbers shown, `--from N` reads on from N characters into the page, `--max N` prints up to N characters in one call (100 to 20,000; 4,000 by default), `--find TEXT` jumps to where the page says TEXT, `--ca-file PEM` also trusts a private certificate authority, and `--allow-private` permits private and local addresses.
 
 ## 🧭 Status
 

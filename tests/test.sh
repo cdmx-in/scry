@@ -232,6 +232,21 @@ read_on() {
 }
 [ "$(read_on "$base/long.html" | tr -d '\n')" = "$(tr -d '\n' <<< "$full")" ] &&
   ok "--from reads the whole text, nothing lost or repeated" || bad "the parts do not add up to the text"
+short=$(run --max 100 "$base/long.html")
+has "--max sets how much is printed" "more characters, from --from 100" "$short"
+wide=$(run --max 20000 "$base/long.html")
+has "--max can print a long page in one call" "Paragraph number 400." "$wide"
+hasnt "and then says nothing is left" "more characters" "$wide"
+for value in 99 20001 x; do
+  refused "--max '$value'" "usage:" --max "$value" "$base/index.html"
+done
+found=$(run --max 300 --find "NUMBER 350." "$base/long.html")
+has "--find jumps to the match, whatever its case" "Paragraph number 350." "$found"
+hasnt "and starts near it" "Paragraph number 1." "$found"
+again=$(run --max 100 --find "number 3" "$base/long.html")
+has "--find says where else it is" "] also found at --from " "$again"
+has "--find says when there is nothing" "] not found on this page" "$(run --find "no such words" "$base/long.html")"
+refused "--find without a text" "usage:" --find
 past=$(run --from 1000000 "$base/long.html")
 has "--from past the end" "200 $base/long.html" "$past"
 hasnt "--from past the end has no text" "Paragraph" "$past"

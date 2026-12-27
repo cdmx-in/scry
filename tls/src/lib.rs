@@ -9,6 +9,7 @@ use std::os::fd::BorrowedFd;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use rustls::crypto::ring::kx_group;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, ServerName};
 use rustls::{CertificateError, ClientConfig, ClientConnection, RootCertStore};
@@ -80,7 +81,11 @@ fn config(ca_file: &str) -> Result<ClientConfig, &'static str> {
             return Err("the certificate file holds no certificate");
         }
     }
-    Ok(ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+    // X25519 first: it is what most servers want. With another first, they ask for a second
+    // greeting, which costs a round trip on every connection.
+    let mut provider = rustls::crypto::ring::default_provider();
+    provider.kx_groups = vec![kx_group::X25519, kx_group::SECP256R1, kx_group::SECP384R1];
+    Ok(ClientConfig::builder_with_provider(Arc::new(provider))
         .with_safe_default_protocol_versions()
         .map_err(|_| FAILED)?
         .with_root_certificates(roots)
@@ -91,6 +96,8 @@ fn handshake(fd: i32, host: &str, ca_file: &str, until: Instant) -> Result<(Clie
     // SAFETY: the caller holds the socket open for this call, and it is copied before it returns.
     let socket = unsafe { BorrowedFd::borrow_raw(fd) }.try_clone_to_owned().map_err(|_| FAILED)?;
     let mut socket = TcpStream::from(socket);
+    // Without this the request waits for the server to acknowledge the end of the handshake.
+    let _ = socket.set_nodelay(true);
     let name = ServerName::try_from(host.to_string()).map_err(|_| "the host name is not valid for TLS")?;
     let mut conn = ClientConnection::new(Arc::new(config(ca_file)?), name).map_err(|_| FAILED)?;
     while conn.is_handshaking() {
