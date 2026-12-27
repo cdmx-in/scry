@@ -122,10 +122,10 @@ def failure(done):
 
 
 def read_all(url, limit=10000):
-    """Pages through with --from until the text ends: calls, bytes printed, text, wall ms."""
+    """Pages through with --max 20000 and --from until the text ends: calls, bytes printed, text, wall ms."""
     at, calls, printed, text, spent = 0, 0, 0, "", 0.0
     while at is not None and calls < limit:
-        ms, done = run(scry(url, "--from", str(at)))
+        ms, done = run(scry(url, "--max", "20000", "--from", str(at)))
         if done.returncode:
             sys.exit(f"scry failed while paging {url}: {failure(done)}")
         part, _, at = reply_parts(done.stdout.decode())

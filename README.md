@@ -29,6 +29,8 @@ claude plugin marketplace add cdmx-in/scry
 claude plugin install scry@scry
 ```
 
+Already have it? `claude plugin marketplace update scry`, then `claude plugin update scry@scry`.
+
 Start a new session, then ask for a page in plain words:
 
 ```text
@@ -101,20 +103,20 @@ scry [--allow-private] [--links] [--from N] [--max N] [--find TEXT] [--ca-file P
 
 Method and results: [bench/README.md](bench/README.md).
 
-| | Scry 0.1 | Obscura 0.2.9 |
+| | Scry 0.2 | Obscura 0.2.9 |
 |---|---|---|
-| Peak memory | **2.0 to 5.0 MiB** | 28 to 66 MiB |
-| Program size | **3.1 MB** | 60.8 MB |
-| Local static page, one call | **3.4 to 11.4 ms** | 12 to 34 ms |
-| Python docs page | **81 ms** | 1,200 ms |
-| Wikipedia article | **659 ms** | 1,443 ms |
-| rust-lang.org | **118 ms** | 176 ms |
-| Hacker News | 1,243 ms | 1,368 ms |
-| example.com | 120 ms | **83 ms** |
+| Peak memory | **1.8 to 5.2 MiB** | 28 to 62 MiB |
+| Program size | **3.2 MB** | 60.8 MB |
+| Local static page, one call | **3.3 to 12.1 ms** | 13 to 35 ms |
+| Python docs page | **71 ms** | 1,198 ms |
+| Wikipedia article | **539 ms** | 1,529 ms |
+| rust-lang.org | **95 ms** | 214 ms |
+| Hacker News | **1,047 ms** | 1,285 ms |
+| example.com | **56 ms** | 91 ms |
 | Page written by JavaScript | cannot read it | **reads it** |
-| Whole 879 KB page | 172 calls, 2.0 s | **1 call, 34 ms** |
+| Whole 879 KB page | 35 calls, 0.4 s | **1 call, 35 ms** |
 
-One Scry call is shorter only because it stops at 4,000 characters: its text is not tighter than Obscura's. One machine, five runs per real page, so read the small differences as noise.
+One Scry call is shorter only because it stops at 4,000 characters unless asked for more: its text is not tighter than Obscura's. One machine, five runs per real page, so read the small differences as noise.
 
 ## 🛡️ Safety
 

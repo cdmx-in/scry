@@ -1,28 +1,28 @@
 # Scry and Obscura, measured
 
-Scry 0.1.0 against [Obscura](https://github.com/h4ckf0r0day/obscura) v0.2.9 on one job: fetch a page and print its text. Measured on 2026-12-27.
+Scry 0.2.0 against [Obscura](https://github.com/h4ckf0r0day/obscura) v0.2.9 on one job: fetch a page and print its text. Measured on 2026-12-27.
 
 ## In short
 
-- **Memory:** Scry peaked at 2.0 to 5.0 MiB, Obscura at 28 to 66 MiB.
-- **Time, local static pages:** Scry took 3.4 to 11.4 ms a call, Obscura 12 to 34 ms.
-- **Time, real pages:** Scry was faster on Wikipedia, the Python docs and rust-lang.org, about the same on Hacker News, and **slower on example.com**.
+- **Memory:** Scry peaked at 1.8 to 5.2 MiB, Obscura at 28 to 62 MiB.
+- **Time, local static pages:** Scry took 3.3 to 12.1 ms a call, Obscura 13 to 35 ms.
+- **Time, real pages:** Scry was faster on all five that both tools could read.
 - **JavaScript:** Scry **could not read** the page whose text is made by a script. Obscura could.
-- **Whole long pages:** Scry **loses badly**. Our 879 KB page took Scry 172 calls and 2.0 s, and Obscura one call and 34 ms.
-- **Output size:** one Scry call prints less because it stops at 4,000 characters. Its text is not tighter: over a whole static page it was usually longer than Obscura's.
+- **Whole long pages:** Scry **loses badly**. Our 879 KB page took Scry 35 calls and 0.43 s, and Obscura one call and 35 ms.
+- **Output size:** one Scry call prints less because it stops at 4,000 characters unless asked for more. Its text is not tighter: over a whole page it was usually longer than Obscura's.
 
 ## What ran
 
 | | Scry | Obscura |
 |---|---|---|
-| Version | 0.1.0, the release binary (built from a clean clone), SHA-256 `3e21a09a037c3747…` | v0.2.9 (`96b4956`), `obscura-x86_64-linux-no-render.tar.gz`, checked against the release's `SHA256SUMS` |
+| Version | 0.2.0, the release binary (built from a clean clone), SHA-256 `31f8f73788d60aef…` | v0.2.9 (`96b4956`), `obscura-x86_64-linux-no-render.tar.gz`, checked against the release's `SHA256SUMS` |
 | Command | `scry URL` | `obscura fetch --dump text --quiet URL` |
 | Loopback | `--allow-private` | `--allow-private-network` |
-| Program size | 3.1 MB (1.2 MB gzipped) | 60.8 MB; the download is 44.1 MB and also holds a 58.1 MB `obscura-worker`, which `fetch` ran without |
+| Program size | 3.2 MB (1.2 MB gzipped) | 60.8 MB; the download is 44.1 MB and also holds a 58.1 MB `obscura-worker`, which `fetch` ran without |
 
 Obscura ran with its defaults (`--wait-until load`, no `--wait`).
 
-Machine: x86-64 Linux, not reserved for benchmarking.
+Machine: x86-64 Linux with 32 CPUs, not reserved for benchmarking, and busy with other work during the run (load about 10 to 16).
 
 ## Method
 
@@ -38,32 +38,32 @@ Times are milliseconds, median (lowest to highest). Memory is peak resident size
 
 | HTML size | Scry ms | Obscura ms | Scry MiB | Obscura MiB | Scry, one call | Obscura |
 |---|---|---|---|---|---|---|
-| 1.2 KB | 3.4 (1.9 to 5.2) | 12.4 (10.5 to 19.5) | 2.0 | 28.0 | 896 B | 722 B |
-| 43 KB | 3.6 (2.5 to 7.8) | 12.6 (10.9 to 15.5) | 2.2 | 28.5 | 4,164 B, cut | 32,124 B |
-| 879 KB | 11.4 (10.0 to 13.4) | 33.7 (31.4 to 38.5) | 5.0 | 38.1 | 4,164 B, cut | 665,195 B |
+| 1.2 KB | 3.3 (1.8 to 4.5) | 12.9 (10.9 to 16.2) | 1.8 | 28.0 | 903 B | 722 B |
+| 43 KB | 4.1 (2.4 to 5.3) | 14.0 (12.0 to 16.6) | 2.0 | 28.2 | 4,164 B, cut | 32,124 B |
+| 879 KB | 12.1 (11.0 to 28.3) | 35.2 (32.7 to 92.0) | 5.2 | 37.6 | 4,164 B, cut | 665,195 B |
 
-Every time includes starting a process from the test harness, about 1.3 ms (measured with `/bin/true`). A second run of the local pages gave Scry 2.7, 3.6 and 11.5 ms, and Obscura 11.7, 13.0 and 34.1 ms.
+Every time includes starting a process from the test harness, about 1.5 ms (measured with `/bin/true`).
 
-**Reading the whole page** (Scry pages through with `--from`, downloading the page again on each call):
+**Reading the whole page** (Scry pages through with `--max 20000` and `--from`, downloading the page again on each call):
 
 | HTML size | Scry | Obscura |
 |---|---|---|
-| 1.2 KB | 1 call, 4 ms, 896 B | 1 call, 12 ms, 722 B |
-| 43 KB | 9 calls, 27 ms, 34,254 B | 1 call, 13 ms, 32,124 B |
-| 879 KB | 172 calls, 1,996 ms, 712,594 B | 1 call, 34 ms, 665,195 B |
+| 1.2 KB | 1 call, 4 ms, 903 B | 1 call, 13 ms, 722 B |
+| 43 KB | 2 calls, 7 ms, 33,357 B | 1 call, 14 ms, 32,124 B |
+| 879 KB | 35 calls, 429 ms, 694,899 B | 1 call, 35 ms, 665,195 B |
 
-For an agent, each of those calls is also a tool call.
+For an agent, each of those calls is also a tool call. To find one thing in a long page, `--find` takes one call; it is not measured here.
 
 ## Real pages
 
 | Page | Scry ms | Obscura ms | Scry MiB | Obscura MiB | Scry, one call | Obscura | Sentences found, Scry | Obscura |
 |---|---|---|---|---|---|---|---|---|
-| [example.com](https://example.com/) | 120 (111 to 122) | **83** (78 to 85) | 3.2 | 28.8 | 282 B | 1,302 B | 1 of 1 | 1 of 1 |
-| [Wikipedia: Web browser](https://en.wikipedia.org/wiki/Web_browser) | **659** (626 to 752) | 1,443 (1,419 to 1,626) | 4.2 | 65.5 | 4,778 B, cut | 28,532 B | 1 of 1 | 1 of 1 |
-| [Hacker News](https://news.ycombinator.com/) | 1,243 (1,214 to 1,370) | 1,368 (1,173 to 1,657) | 3.5 | 36.3 | 4,185 B, cut | 4,236 B | 1 of 1, in the second call | 1 of 1 |
-| [Python docs: json](https://docs.python.org/3/library/json.html) | **81** (81 to 83) | 1,200 (1,058 to 1,230) | 3.5 | 47.3 | 4,214 B, cut | 27,782 B | 1 of 1 | 1 of 1 |
-| [rust-lang.org](https://www.rust-lang.org/) | **118** (114 to 348) | 176 (175 to 473) | 3.2 | 46.0 | 3,867 B | 2,704 B | 2 of 2 | **1 of 2** |
-| [quotes.toscrape.com/js](https://quotes.toscrape.com/js/) | 1,169 (1,168 to 1,172) | 1,994 (1,990 to 2,401) | 3.2 | 36.8 | 232 B | 1,499 B | **0 of 1** | 1 of 1 |
+| [example.com](https://example.com/) | **56** (55 to 58) | 91 (86 to 131) | 3.0 | 29.0 | 322 B | 1,302 B | 1 of 1 | 1 of 1 |
+| [Wikipedia: Web browser](https://en.wikipedia.org/wiki/Web_browser) | **539** (513 to 556) | 1,529 (1,453 to 1,844) | 4.2 | 61.5 | 4,763 B, cut | 28,532 B | 1 of 1 | 1 of 1 |
+| [Hacker News](https://news.ycombinator.com/) | **1,047** (1,019 to 2,072) | 1,285 (1,273 to 1,418) | 3.2 | 34.5 | 4,165 B, cut | 4,207 B | 1 of 1, in the second call | 1 of 1 |
+| [Python docs: json](https://docs.python.org/3/library/json.html) | **71** (66 to 472) | 1,198 (1,164 to 1,313) | 3.5 | 45.8 | 4,199 B, cut | 27,782 B | 1 of 1 | 1 of 1 |
+| [rust-lang.org](https://www.rust-lang.org/) | **95** (93 to 292) | 214 (189 to 746) | 3.0 | 44.5 | 3,887 B | 2,704 B | 2 of 2 | **1 of 2** |
+| [quotes.toscrape.com/js](https://quotes.toscrape.com/js/) | 711 (710 to 717) | 2,020 (2,012 to 2,030) | 3.2 | 36.8 | 277 B | 1,499 B | **0 of 1** | 1 of 1 |
 
 The last page is a practice site for scrapers, chosen because a script writes its content. Scry's shorter time there does not count: it did not get the content.
 
@@ -71,19 +71,19 @@ With link addresses (one extra run each):
 
 | Page | `scry --links`, first call | `obscura fetch --dump markdown`, whole page |
 |---|---|---|
-| example.com | 282 B | 1,344 B |
-| Wikipedia | 8,713 B | 102,283 B |
-| Hacker News | 8,215 B | 9,843 B |
-| Python docs | 6,191 B | 38,325 B |
-| rust-lang.org | 5,380 B | 7,248 B |
-| quotes.toscrape.com/js | 408 B | 1,796 B |
+| example.com | 322 B | 1,344 B |
+| Wikipedia | 8,800 B | 102,283 B |
+| Hacker News | 8,188 B | 9,570 B |
+| Python docs | 6,528 B | 38,325 B |
+| rust-lang.org | 5,435 B | 7,248 B |
+| quotes.toscrape.com/js | 458 B | 1,796 B |
 
 ### Behind the numbers
 
-- **Whole text of a page, in characters, Scry then Obscura:** Wikipedia 35,891 and 28,170; Python docs 27,674 and 27,502; Hacker News 4,946 and 4,198; rust-lang.org 3,616 and 2,694 (without its headline, see below); example.com 171 and 918; the script-made page 106 and 1,458.
+- **Whole text of a page, in characters, Scry then Obscura:** Wikipedia 37,114 and 28,170; Python docs 28,081 and 27,502; Hacker News 5,367 and 4,173; rust-lang.org 3,651 and 2,694 (without its headline, see below); example.com 171 and 918; the script-made page 111 and 1,458.
 - **Obscura's text output leaves out `title`, `header`, `nav`, `aside` and `footer` elements** (seen on a test page). That removes clutter. On rust-lang.org it also removed the headline, which sits in a `header`.
-- **Scry keeps that clutter and counts it against its 4,000 characters.** On Wikipedia, about 3,500 characters of the first call were menus and the language list before the article began. Obscura reached the same sentence after about 260.
-- example.com runs a script that adds the sentence in other languages, so Obscura printed more. Scry was slower there; we did not find out why.
+- **Scry keeps that clutter and counts it against its 4,000 characters.** On Wikipedia, about 2,600 characters of the first call were menus and the language list before the article began. Obscura reached the same sentence after about 200.
+- example.com runs a script that adds the sentence in other languages, so Obscura printed more.
 - Obscura also fetches a page's stylesheets and scripts (seen on a test page) and runs the scripts. Scry makes one request, plus redirects. We did not break down where either tool's time goes.
 
 ## What one can do and the other cannot
@@ -93,7 +93,7 @@ Compared with `obscura fetch`. What is marked "per its help" was not tried.
 **Only Obscura:**
 
 - Runs JavaScript.
-- Prints a whole page in one call.
+- Prints a whole page in one call, however long.
 - Reads compressed replies. Scry asks for none, and fails if a server sends gzip anyway.
 - Reads non-UTF-8 pages. Scry garbled the accented letters of an ISO-8859-1 test page.
 - Prints Markdown, or a list of every link on the page.
@@ -101,7 +101,7 @@ Compared with `obscura fetch`. What is marked "per its help" was not tried.
 
 **Only Scry:**
 
-- Bounds each call to about 4,000 characters of text and reads on with `--from`. `obscura fetch` lists no length limit or offset.
+- Bounds each call, to 4,000 characters of text by default and 20,000 with `--max`, reads on with `--from`, and jumps to a phrase with `--find`. `obscura fetch` lists no length limit, offset or search.
 - Numbers links in the text and prints their addresses only when asked.
 - Fences page text with a random mark that says it is untrusted.
 
