@@ -71,7 +71,9 @@ jobs:
           tests/test.sh out/scry-x86_64-windows.exe 2>&1 | tee test.log
           if grep '^skip' test.log; then echo "every check has to run here"; exit 1; fi
 
+      # One failure must not hide another.
       - name: Without the own-address check, those tests fail
+        if: ${{ !cancelled() }}
         run: |
           sed -i 's/ || is_own(address\.ip()))/)/' src/main.rs
           if git diff --quiet src/main.rs; then echo "the check is not where this looks for it"; exit 1; fi
@@ -85,6 +87,7 @@ jobs:
           [ "$(grep -c '^FAIL' broken.log)" = 3 ]
 
       - name: Install the plugin with Claude Code
+        if: ${{ !cancelled() }}
         env:
           CLAUDE_CONFIG_DIR: ${{ runner.temp }}\claude
           FROM: ${{ github.server_url }}/${{ github.event.pull_request.head.repo.full_name || github.repository }}.git#${{ github.head_ref || github.ref_name }}
@@ -96,8 +99,9 @@ jobs:
           echo "INSTALLED=$(dirname "$(dirname "$wrapper")")" >> "$GITHUB_ENV"
 
       - name: Test the plugin as it was installed
+        if: ${{ !cancelled() }}
         run: |
-          diff -r plugin "$INSTALLED"
+          diff -r --exclude=.in_use plugin "$INSTALLED"
           tests/plugin.sh out/scry-x86_64-windows.exe "$INSTALLED" 2>&1 | tee plugin.log
           if grep '^skip' plugin.log; then echo "every shell has to be tried here"; exit 1; fi
 

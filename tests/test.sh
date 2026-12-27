@@ -2,6 +2,7 @@
 # Runs a built scry against pages served on loopback.  Usage: tests/test.sh path/to/scry
 # Needs python3 and openssl, and on Windows Git Bash. The certificates are made anew for each run.
 set -euo pipefail
+export LC_ALL=C.UTF-8 # For $'\u200b' below, and so that [a-f] is only those letters.
 scry=$(realpath "$1")
 here=$(cd "$(dirname "$0")" && pwd)
 site=$(mktemp -d)
@@ -408,7 +409,7 @@ help=$(timeout 60 "$scry" --help) && has "--help" "usage: scry" "$help" || bad "
 } | sed "s/127\.0\.0\.1:$port/HOST/g; s/[0-9a-f]\{16\}/MARK/g" > "$site.out"
 if [ "${SCRY_EXPECTED:-}" = write ]; then cp "$site.out" "$here/expected.txt"; fi
 cmp "$here/expected.txt" "$site.out" && ok "the output is that of the proof-checked build, byte for byte" ||
-  { bad "the output is not that of the proof-checked build"; diff "$here/expected.txt" "$site.out" | head -20; }
+  { bad "the output is not that of the proof-checked build"; diff "$here/expected.txt" "$site.out" | head -20 || true; }
 
 # A public server must not be able to send us inside. A stand-in public address needs a network
 # namespace of its own, which needs root. Windows has none: see public.sh.
