@@ -1,0 +1,11 @@
+[package]
+name = "scry_js"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+libc = "0.2"
+rquickjs = { version = "=0.15.0", features = ["loader"] }
+url = "2"

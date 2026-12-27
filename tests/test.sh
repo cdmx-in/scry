@@ -336,6 +336,13 @@ refused "--ca-file without a file" "usage:" --ca-file
 refused "--from after the URL" "usage:" "$base/index.html" --from 1
 refused "--ca-file after the URL" "usage:" "$base/index.html" --ca-file ca.pem
 
+# Page scripts over https: what they load comes over it too. More is in js.sh.
+if [ -z "$windows" ]; then
+  page=$(trusted --js "$secure/js/app.html")
+  has "https: --js" "Plums cost three" "$page"
+  has "https: the scripts' own requests" $'\napple{#1}\n' "$page"
+fi
+
 # Skipped elements and named entities
 skipped=$(run "$base/skipped.html")
 has "text before an icon" "before" "$skipped"
@@ -446,6 +453,7 @@ cmp "$here/expected.txt" "$site.out" && ok "the output is that of the proof-chec
 # namespace of its own, which needs root. Windows has none: see public.sh.
 own='import socket; socket.create_server(("93.184.216.34", 0))'
 if [ -n "$windows" ]; then
+  refused "--js" "--js is not supported on this system, only on Linux" --js --allow-private "$base/index.html"
   if python3 -I -c "$own" 2> /dev/null; then
     bash "$here/public.sh" "$scry" "$here/server.py" "$site" "$pki" || failed=1
   else
@@ -454,8 +462,9 @@ if [ -n "$windows" ]; then
 elif unshare -n true 2> /dev/null && command -v ip > /dev/null; then
   unshare -n bash "$here/public.sh" "$scry" "$here/server.py" "$site" "$pki" || failed=1
   unshare -n bash "$here/neighbours.sh" "$scry" "$here/server.py" "$site" || failed=1
+  unshare -n -m bash "$here/js.sh" "$scry" "$here/js.py" "$site" "$pki" || failed=1
 else
-  echo "skip  the public-address checks need root, unshare and ip"
+  echo "skip  the public-address checks and those of --js need root, unshare and ip"
 fi
 
 exit $failed

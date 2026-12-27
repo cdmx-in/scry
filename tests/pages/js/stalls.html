@@ -1,0 +1,5 @@
+<!doctype html><title>Stalls</title><p id="out">before</p>
+<script>
+  out.textContent = 'made before the wait';
+  (async () => { for (;;) await fetch('/slow').catch(() => {}); })();
+</script>

@@ -1,0 +1,13 @@
+<!doctype html><title>Lacks</title><p id="out">nothing yet</p><canvas></canvas><iframe src="/js/app.html"></iframe>
+<script>
+  const tell = (text) => { out.textContent += `, ${text}`; };
+  fetch('/posted', { method: 'POST', body: 'x' }).catch(() => tell('no POST'));
+  const request = new XMLHttpRequest();
+  request.open('DELETE', '/deleted'); request.onerror = () => tell('no DELETE'); request.send();
+  navigator.sendBeacon('/beacon', 'x');
+  fetch('/status?500').then((reply) => tell(reply.status));
+  fetch('/plain', { headers: { Authorization: 'token' } }).then((reply) => tell(reply.status));
+  new WebSocket('ws://127.0.0.1:8000/socket');
+  new Worker('/worker.js');
+  throw new Error('· js: run, 0 requests');
+</script>

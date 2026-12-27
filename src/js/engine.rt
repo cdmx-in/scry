@@ -1,0 +1,20 @@
+//! The engine crate, as Rattle calls it. Another build uses the crate itself, so only Rattle reads this.
+
+#![dialect(Rust)]
+
+#[rust_path = "scry_js"]
+extern "Rust" {
+    pub type Js: Drop;
+
+    pub fn start(url: &str, html: &str, millis: u64) -> Js;
+    pub fn next(js: &mut Js) -> u32;
+    pub fn url(js: &Js) -> &str;
+    pub fn dom(js: &Js) -> &str;
+    pub fn goes(js: &Js) -> &str;
+    pub fn errors(js: &Js) -> u32;
+    pub fn missed(js: &Js) -> u32;
+    pub fn failure(js: &Js) -> &str;
+    pub fn reply(js: &mut Js, status: u32, kind: &str, url: &str, body: &[u8]) -> bool;
+    #[unconfined]
+    pub fn worker(test: bool) -> !;
+}

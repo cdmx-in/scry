@@ -1,7 +1,7 @@
 # Builds Scry with rustc, from the sources that Rattle proves for Linux. This is the Windows program,
 # and it has no proof check. For Linux use Bazel (see README.md).
 [workspace]
-members = ["tls"]
+members = ["js", "tls"]
 
 [package]
 name = "scry"
@@ -17,6 +17,9 @@ cargo = []
 
 [dependencies]
 scry_tls = { path = "tls" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+scry_js = { path = "js" }
 
 [lints.rust]
 unsafe_code = "forbid"
