@@ -12,26 +12,34 @@
 
 > [!IMPORTANT]
 > **Version 0.1** reads one page per call, on Linux x86_64. It cannot run JavaScript, click, fill forms or log in.
-> Using Claude Code? [Install the plugin](#-use-it-in-claude-code) and skip the build.
 
-## 🚀 Getting started
+## 🚀 Getting started with Claude Code
 
-```sh
-# 1. Clone
-git clone https://github.com/cdmx-in/scry && cd scry
-# 2. Give it a Rattle compiler. None yet? Run ./setup.sh alone and follow what it prints
-#    (building the compiler takes hours)
-./setup.sh /path/to/rattle
-# 3. Proof check, then compile
-bazel build //:scry
-# 4. Read a page
-bazel-bin/scry https://example.com/
-bazel-bin/scry --links http://info.cern.ch/
+In a Claude Code session:
+
+```text
+/plugin marketplace add cdmx-in/scry
+/plugin install scry@scry
 ```
 
-**You need** x86_64 Linux with AVX2, 16 GiB of memory, `gcc` and [Bazelisk](https://github.com/bazelbuild/bazelisk) installed as `bazel`. There is no [Rattle](https://github.com/anthropics/rattle) compiler download: building it takes 4 to 6 hours and needs 32 GiB of memory, [rustup](https://rustup.rs), Bash 4.4+ and coreutils 8.31+. Tests: `tests/test.sh bazel-bin/scry` (needs `python3` and `openssl`; some checks need root).
+Or from a terminal, which does the same:
 
-The last command prints:
+```sh
+claude plugin marketplace add cdmx-in/scry
+claude plugin install scry@scry
+```
+
+Start a new session, then ask for a page in plain words:
+
+```text
+Use scry to read https://docs.python.org/3/library/functools.html and tell me what functools.cache does
+```
+
+Claude runs `scry`, follows links if it has to, and answers; Claude Code may ask your permission first. `/scry:browse` loads the plugin's instructions by hand.
+
+There is nothing to build: on first use the plugin downloads a release binary and checks it against a pinned checksum. It needs Linux x86_64 with AVX2 and glibc 2.34 or newer; there are no binaries for other systems.
+
+This is what `scry --links http://info.cern.ch/` hands to Claude:
 
 ```text
 200 http://info.cern.ch/
@@ -50,6 +58,24 @@ Learn about CERN, the physics laboratory where the web was born{4}
 --- end a9106ddf811714d5
 ```
 
+## 🛠️ On the command line
+
+Take the binary from the [latest release](https://github.com/cdmx-in/scry/releases/latest), or build it yourself:
+
+```sh
+# 1. Clone
+git clone https://github.com/cdmx-in/scry && cd scry
+# 2. Give it a Rattle compiler. None yet? Run ./setup.sh alone and follow what it prints
+#    (building the compiler takes hours)
+./setup.sh /path/to/rattle
+# 3. Proof check, then compile
+bazel build //:scry
+# 4. Read a page
+bazel-bin/scry https://example.com/
+```
+
+**You need** x86_64 Linux with AVX2, 16 GiB of memory, `gcc` and [Bazelisk](https://github.com/bazelbuild/bazelisk) installed as `bazel`. There is no [Rattle](https://github.com/anthropics/rattle) compiler download: building it takes 4 to 6 hours and needs 32 GiB of memory, [rustup](https://rustup.rs), Bash 4.4+ and coreutils 8.31+. Tests: `tests/test.sh bazel-bin/scry` (needs `python3` and `openssl`; some checks need root).
+
 Usage (flags go before the URL; nothing may follow it):
 
 ```text
@@ -57,15 +83,6 @@ scry [--allow-private] [--links] [--from N] [--ca-file PEM] http[s]://host[:port
 ```
 
 `--links` lists the URLs behind the link numbers shown, `--from N` reads on from N characters into the page, `--ca-file PEM` also trusts a private certificate authority, and `--allow-private` permits private and local addresses.
-
-## 🔌 Use it in Claude Code
-
-```text
-/plugin marketplace add cdmx-in/scry
-/plugin install scry@scry
-```
-
-Nothing to build: on first use the plugin downloads a release binary and checks it against a pinned checksum. It needs Linux x86_64 with AVX2 and glibc 2.34 or newer; there are no binaries for other systems.
 
 ## 🧭 Status
 
