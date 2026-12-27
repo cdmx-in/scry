@@ -1,0 +1,17 @@
+{
+  "name": "scry",
+  "owner": {
+    "name": "Codemax IT Solutions Pvt. Ltd.",
+    "url": "https://cdmx.in"
+  },
+  "metadata": {
+    "description": "Scry, a small command-line page reader for AI agents."
+  },
+  "plugins": [
+    {
+      "name": "scry",
+      "source": "./plugin",
+      "description": "Read a web page's text and follow its links, without a browser. Linux x86_64 only."
+    }
+  ]
+}

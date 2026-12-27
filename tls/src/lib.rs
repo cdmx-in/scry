@@ -1,0 +1,159 @@
+//! TLS for Scry, from rustls. Rattle keeps the socket, the address checks and all of HTTP. This only
+//! carries bytes over a socket that is already connected to an address that was checked.
+//!
+//! Every error is one of the fixed messages here, so no text that a server chose reaches the caller.
+
+use std::io::{self, ErrorKind, Read, Write};
+use std::net::TcpStream;
+use std::os::fd::BorrowedFd;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use rustls::pki_types::pem::PemObject;
+use rustls::pki_types::{CertificateDer, ServerName};
+use rustls::{CertificateError, ClientConfig, ClientConnection, RootCertStore};
+
+const SLOW: &str = "the server is too slow";
+const FAILED: &str = "the TLS exchange failed";
+
+pub struct Tls {
+    open: Option<(ClientConnection, TcpStream)>,
+    error: &'static str,
+}
+
+/// What went wrong, in our own words.
+fn describe(error: &io::Error) -> &'static str {
+    if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) {
+        return SLOW;
+    }
+    match error.get_ref().and_then(|inner| inner.downcast_ref::<rustls::Error>()) {
+        Some(rustls::Error::InvalidCertificate(why)) => match why {
+            CertificateError::Expired | CertificateError::ExpiredContext { .. } => "the certificate has expired",
+            CertificateError::NotValidForName | CertificateError::NotValidForNameContext { .. } => {
+                "the certificate is for another name"
+            }
+            CertificateError::UnknownIssuer => "the certificate is not from a trusted authority",
+            _ => "the certificate is not valid",
+        },
+        _ => FAILED,
+    }
+}
+
+/// How long is left until `until`, never zero, which a socket would take to mean no limit.
+fn left(until: Instant) -> io::Result<Duration> {
+    let left = until.saturating_duration_since(Instant::now());
+    if left.is_zero() { Err(ErrorKind::TimedOut.into()) } else { Ok(left) }
+}
+
+fn flush(conn: &mut ClientConnection, socket: &mut TcpStream, until: Instant) -> io::Result<()> {
+    while conn.wants_write() {
+        socket.set_write_timeout(Some(left(until)?))?;
+        conn.write_tls(socket)?;
+    }
+    Ok(())
+}
+
+/// Reads once from the socket. Zero means that the server closed it.
+fn fill(conn: &mut ClientConnection, socket: &mut TcpStream, until: Instant) -> io::Result<usize> {
+    socket.set_read_timeout(Some(left(until)?))?;
+    let count = conn.read_tls(socket)?;
+    if let Err(error) = conn.process_new_packets() {
+        // Tell the server why, if it is still listening.
+        let _ = flush(conn, socket, until);
+        return Err(io::Error::new(ErrorKind::InvalidData, error));
+    }
+    Ok(count)
+}
+
+// ponytail: ring, which lacks post-quantum key exchange. aws-lc-rs has it but takes more to build.
+#[allow(deprecated)]
+fn config(ca_file: &str) -> Result<ClientConfig, &'static str> {
+    let mut roots = RootCertStore::empty();
+    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    if !ca_file.is_empty() {
+        let unreadable = "cannot read the certificate file";
+        let built_in = roots.len();
+        for certificate in CertificateDer::pem_file_iter(ca_file).map_err(|_| unreadable)? {
+            roots.add(certificate.map_err(|_| unreadable)?).map_err(|_| unreadable)?;
+        }
+        if roots.len() == built_in {
+            return Err("the certificate file holds no certificate");
+        }
+    }
+    Ok(ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        .with_safe_default_protocol_versions()
+        .map_err(|_| FAILED)?
+        .with_root_certificates(roots)
+        .with_no_client_auth())
+}
+
+fn handshake(fd: i32, host: &str, ca_file: &str, until: Instant) -> Result<(ClientConnection, TcpStream), &'static str> {
+    // SAFETY: the caller holds the socket open for this call, and it is copied before it returns.
+    let socket = unsafe { BorrowedFd::borrow_raw(fd) }.try_clone_to_owned().map_err(|_| FAILED)?;
+    let mut socket = TcpStream::from(socket);
+    let name = ServerName::try_from(host.to_string()).map_err(|_| "the host name is not valid for TLS")?;
+    let mut conn = ClientConnection::new(Arc::new(config(ca_file)?), name).map_err(|_| FAILED)?;
+    while conn.is_handshaking() {
+        flush(&mut conn, &mut socket, until).map_err(|e| describe(&e))?;
+        if conn.is_handshaking() && fill(&mut conn, &mut socket, until).map_err(|e| describe(&e))? == 0 {
+            return Err(FAILED);
+        }
+    }
+    flush(&mut conn, &mut socket, until).map_err(|e| describe(&e))?;
+    Ok((conn, socket))
+}
+
+/// Starts TLS on the connected socket `fd` with the server called `host`, within `millis`.
+/// `ca_file` names a PEM file of further certificates to trust, or is empty. The descriptor is
+/// copied, so the caller still owns and closes its own. Ask `is_open` whether it worked.
+pub fn open(fd: i32, host: &str, ca_file: &str, millis: u64) -> Tls {
+    match handshake(fd, host, ca_file, Instant::now() + Duration::from_millis(millis)) {
+        Ok(open) => Tls { open: Some(open), error: "" },
+        Err(error) => Tls { open: None, error },
+    }
+}
+
+pub fn is_open(tls: &Tls) -> bool {
+    tls.open.is_some()
+}
+
+/// Why `open`, `send` or `receive` failed.
+pub fn error(tls: &Tls) -> &str {
+    tls.error
+}
+
+pub fn send(tls: &mut Tls, data: &[u8], millis: u64) -> bool {
+    let Some((conn, socket)) = &mut tls.open else { return false };
+    let until = Instant::now() + Duration::from_millis(millis);
+    let sent = conn.writer().write_all(data).and_then(|()| flush(conn, socket, until));
+    match sent {
+        Ok(()) => true,
+        Err(error) => {
+            tls.error = describe(&error);
+            false
+        }
+    }
+}
+
+/// Some of what the server sent. Returns the count, 0 when it ended properly, -1 on an error,
+/// and -2 when the connection closed without TLS saying that it was the end.
+pub fn receive(tls: &mut Tls, into: &mut [u8], millis: u64) -> i64 {
+    let Some((conn, socket)) = &mut tls.open else { return -1 };
+    let until = Instant::now() + Duration::from_millis(millis);
+    let mut closed = false;
+    loop {
+        match conn.reader().read(into) {
+            Ok(count) => return count as i64,
+            Err(error) if error.kind() == ErrorKind::UnexpectedEof => return -2,
+            Err(error) if error.kind() == ErrorKind::WouldBlock && !closed => {}
+            Err(_) => return -2,
+        }
+        match flush(conn, socket, until).and_then(|()| fill(conn, socket, until)) {
+            Ok(count) => closed = count == 0,
+            Err(error) => {
+                tls.error = describe(&error);
+                return -1;
+            }
+        }
+    }
+}

@@ -1,19 +1,21 @@
 #!/bin/bash
 # Run by test.sh inside a network namespace of its own: gives this machine a "public" address,
 # to check that neither it nor a server there gets past the address block.
-# Usage: unshare -n bash public.sh path/to/scry path/to/server.py FOLDER
+# Usage: unshare -n bash public.sh path/to/scry path/to/server.py FOLDER CERTIFICATES
 set -euo pipefail
-scry=$1 public=93.184.216.34
+scry=$1 public=93.184.216.34 ca=$4/ca.pem
 ip link set lo up
 ip addr add $public/24 dev lo
 # A second address in the same subnet: the kernel connects to it from the first one.
 ip addr add 93.184.216.35/24 dev lo
 log=$(mktemp)
-# server.py listens on 127.0.0.1, so run a copy that listens on every address.
-python3 -I -u -c 'import sys; code = open(sys.argv[1]).read().replace("(\"127.0.0.1\", 0)", "(\"0.0.0.0\", 8000)"); sys.argv = ["server", sys.argv[2]]; exec(compile(code, "server.py", "exec"))' "$2" "$3" > "$log" 2>&1 &
+# Plain on 8000 and TLS on 8001. Then another with TLS on 443, where https goes by default.
+python3 -I -u "$2" 0.0.0.0 8000 "$3" "$4/good" > "$log" 2>&1 &
 server=$!
-trap 'kill $server; rm -f "$log"' EXIT
-for _ in $(seq 50); do [ -s "$log" ] && break; sleep 0.1; done
+python3 -I -u "$2" 0.0.0.0 442 "$3" "$4/good" > "$log.443" 2>&1 &
+standard=$!
+trap 'kill $server $standard; rm -f "$log" "$log.443"' EXIT
+for _ in $(seq 50); do [ -s "$log" ] && [ -s "$log.443" ] && break; sleep 0.1; done
 
 failed=0
 says() {
@@ -28,4 +30,22 @@ says "a public server cannot redirect inside" "redirects to a private address" \
   --allow-private "http://$public:8000/to?http://127.0.0.1:8000/index.html"
 says "a local server can still redirect locally" "Fish & chips" \
   --allow-private "http://127.0.0.1:8000/to?http://127.0.0.1:8000/index.html"
+
+says "its public address is refused over https" "private address" --ca-file "$ca" https://$public:8001/index.html
+says "a public https server is read with --allow-private" "Fish & chips" \
+  --allow-private --ca-file "$ca" https://$public:8001/index.html
+says "a public https server cannot redirect inside" "redirects to a private address" \
+  --allow-private --ca-file "$ca" "https://$public:8001/to?https://127.0.0.1:8001/index.html"
+says "nor from https to plain http inside" "redirects to a private address" \
+  --allow-private --ca-file "$ca" "https://$public:8001/to?http://127.0.0.1:8000/index.html"
+says "nor from plain http to https inside" "redirects to a private address" \
+  --allow-private --ca-file "$ca" "http://$public:8000/to?https://127.0.0.1:8001/index.html"
+says "a local https server can still redirect locally" "Fish & chips" \
+  --allow-private --ca-file "$ca" "https://127.0.0.1:8001/to?https://127.0.0.1:8001/index.html"
+standard_port=$(timeout 60 "$scry" --allow-private --ca-file "$ca" https://127.0.0.1/host 2>&1) || true
+if grep -qxF "Host: 127.0.0.1" <<< "$standard_port"; then
+  echo "ok    https goes to port 443, which the Host header leaves out"
+else
+  echo "FAIL  the default https port: $(head -c 200 <<< "$standard_port")"; failed=1
+fi
 exit $failed

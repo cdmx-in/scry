@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Runs Scry. The release binary is downloaded once, and runs only if its SHA-256 matches
+# release.sha256. SCRY_BINARY names a binary of your own to run instead.
+set -euo pipefail
+
+[ -n "${SCRY_BINARY:-}" ] && exec "$SCRY_BINARY" "$@"
+
+version=0.1.0
+url=https://github.com/cdmx-in/scry/releases/download/v$version/scry-x86_64-linux
+die() { echo "scry: $*" >&2; exit 1; }
+
+system=$(uname -sm)
+[ "$system" = "Linux x86_64" ] || die "only Linux x86_64 is supported, not $system (or set SCRY_BINARY to your own build)"
+# Without this an older processor would stop at a bare "Illegal instruction".
+if [ -r /proc/cpuinfo ] && ! grep -qw avx2 /proc/cpuinfo; then
+  die "this processor has no AVX2, which the release binary needs"
+fi
+command -v sha256sum >/dev/null || die "sha256sum is needed to check the download"
+
+# CLAUDE_PLUGIN_ROOT is not set here, so the hash is found from this script's own place.
+hashes=$(dirname -- "$(readlink -f -- "$0")")/../release.sha256
+read -r want _ <"$hashes" || true
+[[ ${want:-} =~ ^[0-9a-f]{64}$ ]] || die "release.sha256 holds no hash, so no download can be checked (set SCRY_BINARY to your own build)"
+
+dir=${XDG_CACHE_HOME:-$HOME/.cache}/scry/$version
+matches() { echo "$want  $1" | sha256sum -c --status 2>/dev/null; }
+
+if ! matches "$dir/scry"; then
+  mkdir -p -- "$dir"
+  # A file of its own for each run, then a rename, so that first runs side by side cannot clash.
+  new=$(mktemp "$dir/download.XXXXXX")
+  trap 'rm -f -- "$new"' EXIT
+  if command -v curl >/dev/null; then
+    curl -fsSL --connect-timeout 20 --max-time 300 -o "$new" "$url"
+  elif command -v wget >/dev/null; then
+    wget -q --timeout=60 -O "$new" "$url"
+  else
+    die "curl or wget is needed to download $url"
+  fi || die "download failed: $url"
+  matches "$new" || die "the download does not match release.sha256, so it was not run: $url"
+  chmod 755 "$new"
+  mv -f -- "$new" "$dir/scry"
+fi
+
+exec "$dir/scry" "$@"
