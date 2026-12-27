@@ -7,9 +7,13 @@ scry=$(realpath "$1")
 here=$(cd "$(dirname "$0")" && pwd)
 plugin=$(realpath "${2:-$here/../plugin}")
 work=$(mktemp -d)
+export XDG_CACHE_HOME=$work/bash-cache # A path as Git Bash has it for its users.
 shells=bash
 case $(uname -s) in
-  MINGW* | MSYS*) shells="bash pwsh powershell" here=$(cygpath -m "$here") work=$(cygpath -m "$work") ;;
+  MINGW* | MSYS*)
+    shells="bash pwsh powershell"
+    here=$(cygpath -m "$here") work=$(cygpath -m "$work") scry=$(cygpath -m "$scry")
+    ;;
 esac
 server=
 trap '[ -z "$server" ] || kill $server; rm -rf "$work"' EXIT
@@ -17,8 +21,8 @@ trap '[ -z "$server" ] || kill $server; rm -rf "$work"' EXIT
 version=$(sed -n 's/^version=//p' "$plugin/bin/scry")
 mkdir "$work/site"
 { for n in $(seq 300); do echo "<p>Line $n.</p>"; done; echo '<p>café あ in /usr/bin, a \ b\ and "so" on</p>'; } > "$work/site/page.html"
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 -config <(printf '[req]\ndistinguished_name=n\n[n]\n') \
-  -subj //CN=test -keyout "$work/ca.key" -out "$work/ca.pem" 2> /dev/null || { echo "openssl made no certificate"; exit 1; }
+MSYS2_ARG_CONV_EXCL='*' openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 -subj /CN=test \
+  -keyout "$work/ca.key" -out "$work/ca.pem" 2> "$work/log" || { cat "$work/log"; exit 1; }
 python3 -I -u "$here/server.py" 127.0.0.1 0 "$work/site" > "$work/log" 2>&1 &
 server=$!
 for _ in $(seq 100); do [ -s "$work/log" ] && break; sleep 0.1; done
@@ -34,7 +38,7 @@ done
 names="scry-x86_64-linux scry-x86_64-windows.exe"
 publish() { mkdir -p "$work/site/v$version"; for name in $names; do cp "$scry" "$work/site/v$version/$name"; done; }
 pin() { for name in $names; do echo "$1  $name"; done > "$work/plugin/release.sha256"; }
-export XDG_CACHE_HOME=$work/bash-cache LOCALAPPDATA=$work/powershell-cache
+export LOCALAPPDATA=$work/powershell-cache
 unset SCRY_BINARY
 
 failed=0
@@ -53,7 +57,7 @@ start() {
       *) command+=" '${argument//\'/\'\'}'" ;;
     esac
   done
-  timeout 120 "$shell" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$command; exit \$LASTEXITCODE" 2>&1
+  MSYS2_ARG_CONV_EXCL='*' timeout 120 "$shell" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$command ${redirect:-}; exit \$LASTEXITCODE" 2>&1
 }
 has() { if [[ $3 == *"$2"* ]]; then ok "$1"; else bad "$1: no '$2' in: $(head -c 400 <<< "$3")"; fi; }
 hasnt() { if [[ $3 == *"$2"* ]]; then bad "$1: found '$2'"; else ok "$1"; fi; }
@@ -82,6 +86,12 @@ for shell in $shells; do
   refused "a changed file in the cache does not run" "download failed" --allow-private "$page"
   publish
   has "but is replaced" "200 $page" "$(start --allow-private "$page")"
+  rm "$(left)"
+  start --allow-private "$page" > "$work/first" & first=$!
+  second=$(start --allow-private "$page") || true
+  wait $first || true
+  has "of two first runs at once, one works" "200 $page" "$(cat "$work/first")"
+  has "and so does the other" "200 $page" "$second"
 
   # The page chooses the URL, and some of the words.
   url="$page?a=1&b=2;echo+injected|c=%PATH%&\$HOME=\`id\`^(x)#\$(id)"
@@ -95,8 +105,10 @@ for shell in $shells; do
   done
   refused "an empty argument stays one" "usage: scry" --find '' "$page"
   has "text is UTF-8" "café あ in" "$(start --allow-private --find 'line 300.' "$page")"
-  refused "a certificate file that is there" "the TLS exchange failed" --allow-private --ca-file "$(realpath "$work/ca.pem")" "https://127.0.0.1:$port/"
+  ca=$work/ca.pem; [ "$shell" != bash ] || ca=$(realpath "$ca")
+  refused "a certificate file that is there" "the TLS exchange failed" --allow-private --ca-file "$ca" "https://127.0.0.1:$port/"
   refused "and one that is not" "cannot read the certificate file" --allow-private --ca-file "$work/none.pem" "https://127.0.0.1:$port/"
-  SCRY_BINARY=$scry has "SCRY_BINARY runs your own build" "usage: scry" "$(SCRY_BINARY=$scry start --help)"
+  has "SCRY_BINARY runs your own build" "usage: scry" "$(SCRY_BINARY=$scry start --help)"
+  [ "$shell" = bash ] || redirect='2>&1' refused "an error in a redirected PowerShell" "private address" "$page"
 done
 exit $failed

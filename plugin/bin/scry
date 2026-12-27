@@ -11,19 +11,22 @@ case $system in
   "Linux x86_64") name=scry-x86_64-linux exe=scry ;;
   MINGW*" x86_64" | MSYS*" x86_64")
     name=scry-x86_64-windows.exe exe=scry.exe
-    # Git Bash rewrites arguments that look like its own paths, such as --find '/etc'. Only a
-    # certificate file is one.
+    # Of the arguments only a certificate file is a path: see run.
     args=("$@")
     for ((i = 1; i < $#; i++)); do
       if [ "${args[i - 1]}" = --ca-file ]; then args[i]=$(cygpath -m -- "${args[i]}"); fi
     done
     set -- "${args[@]}"
-    export MSYS2_ARG_CONV_EXCL='*' MSYS_NO_PATHCONV=1
     ;;
-  *) name= ;;
+  *) name= exe= ;;
 esac
+run() {
+  # Git Bash would rewrite what looks like one of its own paths, such as --find '/etc'. curl needs that.
+  if [ "$exe" = scry.exe ]; then export MSYS2_ARG_CONV_EXCL='*' MSYS_NO_PATHCONV=1; fi
+  exec "$@"
+}
 
-[ -n "${SCRY_BINARY:-}" ] && exec "$SCRY_BINARY" "$@"
+[ -n "${SCRY_BINARY:-}" ] && run "$SCRY_BINARY" "$@"
 
 [ -n "$name" ] || die "only x86_64 Linux and Windows are supported, not $system (or set SCRY_BINARY to your own build)"
 url=https://github.com/cdmx-in/scry/releases/download/v$version/$name
@@ -59,4 +62,4 @@ if ! matches "$dir/$exe"; then
   mv -f -- "$new" "$dir/$exe" || matches "$dir/$exe" || die "cannot write $dir/$exe"
 fi
 
-exec "$dir/$exe" "$@"
+run "$dir/$exe" "$@"
