@@ -22,7 +22,7 @@ Scry 0.1.0 against [Obscura](https://github.com/h4ckf0r0day/obscura) v0.2.9 on o
 
 Obscura ran with its defaults (`--wait-until load`, no `--wait`).
 
-Machine: x86-64 Linux, 32 logical CPUs, not reserved for benchmarking.
+Machine: x86-64 Linux, not reserved for benchmarking.
 
 ## Method
 
