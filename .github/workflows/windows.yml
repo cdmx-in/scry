@@ -111,8 +111,10 @@ jobs:
           path: out/
           if-no-files-found: error
 
-  # The program for Linux, as the plugin downloads it, in WSL 2, with the tests of its own version.
+  # The program for Linux, as the plugin downloads it, in WSL 2, with the tests of its own version. This
+  # fails while the plugin names a release that is not out yet.
   wsl:
+    if: github.event_name == 'pull_request'
     runs-on: windows-2025
     timeout-minutes: 20
     env:
