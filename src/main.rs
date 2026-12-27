@@ -40,7 +40,7 @@ const MAX_REDIRECTS: u32 = 5;
 /// The longest wait for one connection or read, and for everything together.
 const STEP_SECS: u64 = 10;
 const TOTAL_SECS: u64 = 30;
-const AGENT: &str = "scry/0.1 (+https://github.com/cdmx-in/scry)";
+const AGENT: &str = "scry/0.2 (+https://github.com/cdmx-in/scry)";
 
 struct Page {
     status: u32,
@@ -616,19 +616,24 @@ fn is_hidden(c: char) -> bool {
         | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}' | '\u{e0100}'..='\u{e01ef}')
 }
 
-/// Whether a "}" added to `out` would end what looks like a link number. The page may have written it
-/// in pieces, with joiners that are not seen, or in digits of another script.
+/// Whether a "}" added to `out` would end what looks like a link number, such as "{#7}". The page may
+/// have written it in pieces, with joiners that are not seen, or in digits of another script.
 fn ends_number(out: &str, style: Style) -> bool {
-    let before = out.trim_end_matches(|c: char| c.is_ascii_digit() || !c.is_ascii());
+    let before = out.trim_end_matches(|c: char| c.is_ascii_digit() || c == '#' || !c.is_ascii());
     let Some(line) = before.strip_suffix('{') else {
         return false;
     };
+    // Braces without a "#", as in code, are left as they are.
+    let inside = &out[before.len()..];
+    if !inside.contains(|c| matches!(c, '#' | '\u{ff03}' | '\u{fe5f}')) || !inside.contains(char::is_numeric) {
+        return false;
+    }
     // Text that is not HTML has no link numbers. Only a line like those of the link list could deceive.
     let line = line.trim_end_matches(|c: char| !c.is_ascii() && !c.is_alphanumeric());
-    out[before.len()..].contains(char::is_numeric) && (style != Style::Plain || line.is_empty() || line.ends_with('\n'))
+    style != Style::Plain || line.is_empty() || line.ends_with('\n')
 }
 
-/// Adds page text, without its control and hidden characters. A page's own "{7}" becomes "{7 }", so
+/// Adds page text, without its control and hidden characters. A page's own "{#7}" becomes "{#7 }", so
 /// that it cannot fake a link number.
 fn push_text(out: &mut String, text: &str, style: Style) {
     for c in text.chars() {
@@ -660,7 +665,7 @@ fn break_line(out: &mut String) {
 /// Marks the end of the link that is open, if one is.
 fn close_link(text: &mut String, open: &mut Option<usize>) {
     if let Some(number) = open.take() {
-        text.push_str(&format!("{{{number}}}"));
+        text.push_str(&format!("{{#{number}}}"));
     }
 }
 
@@ -681,6 +686,10 @@ fn render(html: &str, part: &str) -> View {
     // nothing.
     let mut hidden = Vec::new();
     let mut style = Style::Flow;
+    // Where the text of the open table cell starts, and how many cells without text came before it in
+    // its row. They are marked only when text follows, as only then would a column seem to be another.
+    let mut cell = None;
+    let mut blanks = 0;
     let mut at = 0;
     while at < html.len() {
         let Some(found) = html[at..].find('<') else {
@@ -748,8 +757,25 @@ fn render(html: &str, part: &str) -> View {
                 }
             }
             "br" if style == Style::Pre => view.text.push('\n'),
-            "td" | "th" => push_text(&mut view.text, " ", Style::Flow),
-            "p" | "div" | "br" | "li" | "ul" | "ol" | "tr" | "table" | "title" | "h1" | "h2" | "h3"
+            "td" | "th" | "tr" | "table" => {
+                let ended = cell.take().filter(|&start| hidden.is_empty() && view.text.is_char_boundary(start));
+                if let Some(start) = ended {
+                    if view.text[start..].trim().is_empty() {
+                        blanks += 1;
+                    } else if blanks > 0 {
+                        view.text.insert_str(start, &"(blank) ".repeat(blanks));
+                        blanks = 0;
+                    }
+                }
+                if name == "tr" || name == "table" {
+                    blanks = 0;
+                    break_line(&mut view.text);
+                } else {
+                    push_text(&mut view.text, " ", Style::Flow);
+                    cell = (!closing).then_some(view.text.len());
+                }
+            }
+            "p" | "div" | "br" | "li" | "ul" | "ol" | "title" | "h1" | "h2" | "h3"
             | "h4" | "h5" | "h6" | "section" | "article" | "header" | "footer" | "nav" | "form" | "main"
             | "aside" | "dt" | "dd" | "blockquote" | "option" | "figure" | "figcaption" => {
                 break_line(&mut view.text)
@@ -792,13 +818,13 @@ struct Want {
     find: String,
 }
 
-/// The link number that `text` starts with, such as "{7}", and its length. Only `close_link` writes
+/// The link number that `text` starts with, such as "{#7}", and its length. Only `close_link` writes
 /// these, and only in a page with links.
 fn link_number(text: &str, links: usize) -> Option<(usize, usize)> {
-    let digits = text.strip_prefix('{')?;
+    let digits = text.strip_prefix("{#")?;
     let end = digits.find(|c: char| !c.is_ascii_digit())?;
     let number = digits[..end].parse::<usize>().ok()?;
-    (digits[end..].starts_with('}') && (1..=links).contains(&number)).then_some((number, end + 2))
+    (digits[end..].starts_with('}') && (1..=links).contains(&number)).then_some((number, end + 3))
 }
 
 /// `text` as `--find` compares it, and for each byte of that, which character of `text` it is from.
@@ -926,9 +952,9 @@ fn report(asked: &str, page: &Page, view: &View, mark: &str, want: &Want) -> Str
             };
             let link = shell_safe(&escape(&resolve(base, link.trim())));
             let line = if link.len() > MAX_URL {
-                format!("{{{number}}} (a URL of {} characters, left out)\n", link.len())
+                format!("{{#{number}}} (a URL of {} characters, left out)\n", link.len())
             } else {
-                format!("{{{number}}} {link}\n")
+                format!("{{#{number}}} {link}\n")
             };
             if listed + line.len() > most_links {
                 let place = from + text[..at].chars().count();

@@ -28,7 +28,7 @@
 <g class="f">
   <text x="52" y="320" class="m">redirected to https://shop.example/account</text>
   <text x="52" y="346">Account</text>
-  <text x="52" y="372">Orders<tspan class="r">{3}</tspan><tspan dx="24">Addresses</tspan><tspan class="r">{4}</tspan><tspan dx="24">Sign out</tspan><tspan class="r">{5}</tspan></text>
+  <text x="52" y="372">Orders<tspan class="r">{#3}</tspan><tspan dx="24">Addresses</tspan><tspan class="r">{#4}</tspan><tspan dx="24">Sign out</tspan><tspan class="r">{#5}</tspan></text>
   <text x="52" y="398">2 orders this month. Newest: #1042, shipped.</text>
   <text x="52" y="426" class="w">└ end 7f3a9c</text>
 </g>

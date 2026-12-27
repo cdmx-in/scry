@@ -1,7 +1,7 @@
 <img src="docs/img/hero.svg" alt="Scry: see the web without a screen. A headless browser for AI agents." width="100%">
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.1-3fb950" alt="Version 0.1">
+  <img src="https://img.shields.io/badge/version-0.2-3fb950" alt="Version 0.2">
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-Apache_2.0-58a6ff" alt="Licence: Apache 2.0"></a>
   <img src="https://img.shields.io/badge/written_in-Rattle-a371f7" alt="Written in Rattle">
   <img src="https://img.shields.io/badge/Claude_Code-plugin-d97757" alt="Claude Code plugin">
@@ -11,7 +11,7 @@
 **Scry** is a headless browser for AI agents. Give it a URL and it prints the page as compact text with numbered links. It starts no JavaScript engine; the goal is to load pages faster, use less memory and spend fewer tokens than [Obscura](https://github.com/h4ckf0r0day/obscura) on pages that need none.
 
 > [!IMPORTANT]
-> **Version 0.1** reads one page per call, on Linux x86_64. It cannot run JavaScript, click, fill forms or log in.
+> **Version 0.2** reads one page per call, on Linux x86_64. It cannot run JavaScript, click, fill forms or log in.
 
 ## 🚀 Getting started with Claude Code
 
@@ -28,6 +28,8 @@ Or from a terminal, which does the same:
 claude plugin marketplace add cdmx-in/scry
 claude plugin install scry@scry
 ```
+
+Already have it? `claude plugin marketplace update scry`, then `claude plugin update scry@scry`.
 
 Start a new session, then ask for a page in plain words:
 
@@ -47,14 +49,14 @@ This is what `scry --links http://info.cern.ch/` hands to Claude:
 http://info.cern.ch
 http://info.cern.ch - home of the first website
 From here you can:
-Browse the first website{1}
-Browse the first website using the line-mode browser simulator{2}
-Learn about the birth of the web{3}
-Learn about CERN, the physics laboratory where the web was born{4}
-{1} http://info.cern.ch/hypertext/WWW/TheProject.html
-{2} http://line-mode.cern.ch/www/hypertext/WWW/TheProject.html
-{3} http://home.web.cern.ch/topics/birth-web
-{4} http://home.web.cern.ch/about
+Browse the first website{#1}
+Browse the first website using the line-mode browser simulator{#2}
+Learn about the birth of the web{#3}
+Learn about CERN, the physics laboratory where the web was born{#4}
+{#1} http://info.cern.ch/hypertext/WWW/TheProject.html
+{#2} http://line-mode.cern.ch/www/hypertext/WWW/TheProject.html
+{#3} http://home.web.cern.ch/topics/birth-web
+{#4} http://home.web.cern.ch/about
 --- end a9106ddf811714d5
 ```
 
@@ -82,7 +84,7 @@ Usage (flags go before the URL; nothing may follow it):
 scry [--allow-private] [--links] [--from N] [--max N] [--find TEXT] [--ca-file PEM] http[s]://host[:port]/path
 ```
 
-`--links` lists the URLs behind the link numbers shown, `--from N` reads on from N characters into the page, `--max N` prints up to N characters in one call (100 to 20,000; 4,000 by default) as long as they fit in 21,000 bytes, `--find TEXT` jumps to where the page says TEXT, `--ca-file PEM` also trusts a private certificate authority, and `--allow-private` permits private and local addresses. A URL that ends in `#name` starts at that part of the page.
+`--links` lists the URLs behind the link numbers shown, `--from N` reads on from N characters into the page, `--max N` prints up to N characters in one call (100 to 20,000; 4,000 by default) as long as they fit in 21,000 bytes, `--find TEXT` jumps to where the page says TEXT, `--ca-file PEM` also trusts a private certificate authority, and `--allow-private` permits private and local addresses. A URL that ends in `#name` starts at that part of the page. A link is marked `{#1}` in the text, and a table cell with no text prints as `(blank)` when text follows it in its row.
 
 ## 🧭 Status
 
@@ -101,27 +103,27 @@ scry [--allow-private] [--links] [--from N] [--max N] [--find TEXT] [--ca-file P
 
 Method and results: [bench/README.md](bench/README.md).
 
-| | Scry 0.1 | Obscura 0.2.9 |
+| | Scry 0.2 | Obscura 0.2.9 |
 |---|---|---|
-| Peak memory | **2.0 to 5.0 MiB** | 28 to 66 MiB |
-| Program size | **3.1 MB** | 60.8 MB |
-| Local static page, one call | **3.4 to 11.4 ms** | 12 to 34 ms |
-| Python docs page | **81 ms** | 1,200 ms |
-| Wikipedia article | **659 ms** | 1,443 ms |
-| rust-lang.org | **118 ms** | 176 ms |
-| Hacker News | 1,243 ms | 1,368 ms |
-| example.com | 120 ms | **83 ms** |
+| Peak memory | **1.8 to 5.2 MiB** | 28 to 62 MiB |
+| Program size | **3.2 MB** | 60.8 MB |
+| Local static page, one call | **3.3 to 12.1 ms** | 13 to 35 ms |
+| Python docs page | **71 ms** | 1,198 ms |
+| Wikipedia article | **539 ms** | 1,529 ms |
+| rust-lang.org | **95 ms** | 214 ms |
+| Hacker News | **1,047 ms** | 1,285 ms |
+| example.com | **56 ms** | 91 ms |
 | Page written by JavaScript | cannot read it | **reads it** |
-| Whole 879 KB page | 172 calls, 2.0 s | **1 call, 34 ms** |
+| Whole 879 KB page | 35 calls, 0.4 s | **1 call, 35 ms** |
 
-One Scry call is shorter only because it stops at 4,000 characters: its text is not tighter than Obscura's. One machine, five runs per real page, so read the small differences as noise.
+One Scry call is shorter only because it stops at 4,000 characters unless asked for more: its text is not tighter than Obscura's. One machine, five runs per real page, so read the small differences as noise.
 
 ## 🛡️ Safety
 
 - **Proof check, with a condition.** The Rattle build passes its memory-safety proof check, but the verdict is conditional: it takes on trust the TLS crate (rustls with ring) and the calls into it. It does not show that Scry does the right thing, or that it never stops with a panic.
 - **Private addresses are refused:** private, loopback, link-local and this machine's own. Scry connects to the very address it checked, and a public server cannot redirect you inside, even with `--allow-private`. The check goes by the address alone, so it cannot tell that a public-looking address is yours behind NAT, or a neighbour on your IPv6 network.
 - **Certificates** are checked for issuer, name and dates, against the built-in roots and any `--ca-file`. Revocation is not checked.
-- **Page text is untrusted.** It is fenced with a random mark the page cannot guess, and its control and invisible characters are dropped. A page cannot fake a link number: its own `{7}` is printed as `{7 }`, and what is not HTML has none, as the first line says. Text that a browser would hide is printed too. The fence reduces prompt injection but does not remove it: treat everything inside the fence, and error messages that quote a server, as untrusted.
+- **Page text is untrusted.** It is fenced with a random mark the page cannot guess, and its control and invisible characters are dropped. A page cannot fake a link number: its own `{#7}` is printed as `{#7 }`, and what is not HTML has none, as the first line says. Text that a browser would hide is printed too. The fence reduces prompt injection but does not remove it: treat everything inside the fence, and error messages that quote a server, as untrusted.
 - **Limits:** 4 MiB read per reply; about 4,000 characters of text, and as many of links, per call, or 25,000 bytes together with `--max`; five redirects; 30 seconds of network waiting, and a hard stop at 35 that covers slow name lookups.
 
 Rattle is an unmaintained research preview that has not been security audited. Treat Scry as experimental.

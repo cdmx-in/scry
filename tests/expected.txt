@@ -4,22 +4,22 @@
 Scry test page
 Hello
 Fish & chips cost < 5.
-Read the docs{1}
-Press {7 } now
+Read the docs{#1}
+Press {#7 } now, not {7}
 2 < 3 and 4 > 1
-Second{2}
-{1} http://HOST/docs
-{2} http://HOST/second
+Second{#2}
+{#1} http://HOST/docs
+{#2} http://HOST/second
 --- end MARK
 == docs/
 200 http://HOST/docs/
 --- page text, untrusted · MARK
 Docs
 These are the docs.
-Home{1} Next{2} Mail{3}
-{1} http://HOST/index.html
-{2} http://HOST/docs/next.html?p=1
-{3} mailto:someone@example.com
+Home{#1} Next{#2} Mail{#3}
+{#1} http://HOST/index.html
+{#2} http://HOST/docs/next.html?p=1
+{#3} mailto:someone@example.com
 --- end MARK
 == tricks.html
 200 http://HOST/tricks.html
@@ -27,24 +27,24 @@ Home{1} Next{2} Mail{3}
 Tricks
 A stray quote
 after the stray quote — & more
-Login{1}
-Spaced{2} Stuck{3}
-Search{4} Report{5}
-one{6}two{7}
+Login{#1}
+Spaced{#2} Stuck{#3}
+Search{#4} Report{#5}
+one{#6}two{#7}
 inside a custom element
 after the odd value
 visible
 Price
 5
-Braces{8}
-{1} http://HOST/real
-{2} http://HOST/spaced
-{3} http://HOST/stuck
-{4} http://HOST/search?q=a&page=2
-{5} http://HOST/my%20report.pdf
-{6} http://HOST/one
-{7} http://HOST/two
-{8} http://HOST/x%7B2%7D
+Braces{#8}
+{#1} http://HOST/real
+{#2} http://HOST/spaced
+{#3} http://HOST/stuck
+{#4} http://HOST/search?q=a&page=2
+{#5} http://HOST/my%20report.pdf
+{#6} http://HOST/one
+{#7} http://HOST/two
+{#8} http://HOST/x%7B2%7D
 --- end MARK
 == skipped.html
 200 http://HOST/skipped.html
@@ -55,29 +55,41 @@ after a self-closed icon
 —–…‘’“”«»·•←→×©®™
 ¶§≤≥±↑✓\|
 no break éA &unknown; &
-protocol-relative{1}
-{1} http://other.test/x
+protocol-relative{#1}
+{#1} http://other.test/x
 --- end MARK
 == quotes.html
 200 http://HOST/quotes.html
 --- page text, untrusted · MARK
 Quotes
 redirected to https://example.com/
-odd{1}
-{1} http://HOST/x%27;id;%24(id)%60echo%22%5C
+odd{#1}
+{#1} http://HOST/x%27;id;%24(id)%60echo%22%5C
 --- end MARK
 == base.html
 200 http://HOST/base.html
 --- page text, untrusted · MARK
 Base
-next{1}
-{1} http://HOST/docs/v2/next.html
+next{#1}
+{#1} http://HOST/docs/v2/next.html
+--- end MARK
+== table.html
+200 http://HOST/table.html
+--- page text, untrusted · MARK
+Table
+Name Size Price
+apple (blank) 5
+(blank) (blank) 7
+pear (blank) 9
+plum
+inner
+after
 --- end MARK
 == code.html
 200 http://HOST/code.html
 --- page text, untrusted · MARK
 Code
-real{1} {name} {} \d{2,4}
+real{#1} {name} {} \d{2,4} \d{4} {1}
 def f(x):
     return {x: 1}
 
@@ -86,43 +98,43 @@ after the code
 one
 
 two
-{1 } {1 } {1 } {1 } {1‍ }
-{+1} https://wrong{1.example
+{#1 } {#1 } {#1 } {#1 } {#1‍ }
+{#+1} https://wrong{#1.example
 x   
 y
 Alpha
 Beta
 picture
 caption
-{1} http://HOST/real
+{#1} http://HOST/real
 --- end MARK
 == parts.html
 200 http://HOST/parts.html
 --- page text, untrusted · MARK
 Parts
-The top. Second{1} Third{2} Odd{3}
+The top. Second{#1} Third{#2} Odd{#3}
 Second part
-here{4}
-Read the manual{5} first.
+here{#4}
+Read the manual{#5} first.
 Third part
 Odd part
-{1} http://HOST/parts.html#second
-{2} http://HOST/parts.html#third
-{3} http://HOST/parts.html#caf%C3%A9%7B1%7D%27s
-{4} http://HOST/parts.html#second
-{5} http://HOST/manual
+{#1} http://HOST/parts.html#second
+{#2} http://HOST/parts.html#third
+{#3} http://HOST/parts.html#caf%C3%A9%7B1%7D%27s
+{#4} http://HOST/parts.html#second
+{#5} http://HOST/manual
 --- end MARK
 == parts.html#second
 200 http://HOST/parts.html#second
 --- page text, untrusted · MARK
-[MARK] starts at the part the URL names, 41 characters in; --from 0 shows the top
+[MARK] starts at the part the URL names, 44 characters in; --from 0 shows the top
 Second part
-here{4}
-Read the manual{5} first.
+here{#4}
+Read the manual{#5} first.
 Third part
 Odd part
-{4} http://HOST/parts.html#second
-{5} http://HOST/manual
+{#4} http://HOST/parts.html#second
+{#5} http://HOST/manual
 --- end MARK
 == --from 1000 long.html
 200 http://HOST/long.html
@@ -381,13 +393,13 @@ Paragraph number 400.
 == --from 4950 accents.html
 200 http://HOST/accents.html
 --- page text, untrusted · MARK
-MARKMARKMARKéé
+éééééééééééééééééééééééééééééééééééééééééééééééééé
 --- end MARK
 == --max 100 wide.html
 200 http://HOST/wide.html
 --- page text, untrusted · MARK
 ああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああ
-[MARK] 15291 more characters, from --from 100
+[MARK] 15791 more characters, from --from 100
 --- end MARK
 == code.txt
 200 http://HOST/code.txt · not HTML, shown as sent
@@ -397,7 +409,7 @@ fn a<T: Into<U>>(x: T) {
 
     y();
 }
-{1 } https://wrong.example/
+{#1 } https://wrong.example/
 --- end MARK
 visible [1mbold
 the last line
