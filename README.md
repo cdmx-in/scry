@@ -85,16 +85,16 @@ Method and results: [bench/README.md](bench/README.md).
 
 | | Scry 0.1 | Obscura 0.2.9 |
 |---|---|---|
-| Peak memory | **1.8 to 4.8 MiB** | 28 to 62 MiB |
+| Peak memory | **2.0 to 5.0 MiB** | 28 to 66 MiB |
 | Program size | **3.1 MB** | 60.8 MB |
-| Local static page, one call | **2.4 to 9.8 ms** | 12 to 34 ms |
-| Python docs page | **83 ms** | 1,072 ms |
-| Wikipedia article | **708 ms** | 1,459 ms |
-| rust-lang.org | **116 ms** | 185 ms |
-| Hacker News | 1,326 ms | 1,281 ms |
-| example.com | 117 ms | **84 ms** |
+| Local static page, one call | **3.4 to 11.4 ms** | 12 to 34 ms |
+| Python docs page | **81 ms** | 1,200 ms |
+| Wikipedia article | **659 ms** | 1,443 ms |
+| rust-lang.org | **118 ms** | 176 ms |
+| Hacker News | 1,243 ms | 1,368 ms |
+| example.com | 120 ms | **83 ms** |
 | Page written by JavaScript | cannot read it | **reads it** |
-| Whole 879 KB page | 172 calls, 1.7 s | **1 call, 34 ms** |
+| Whole 879 KB page | 172 calls, 2.0 s | **1 call, 34 ms** |
 
 One Scry call is shorter only because it stops at 4,000 characters: its text is not tighter than Obscura's. One machine, five runs per real page, so read the small differences as noise.
 

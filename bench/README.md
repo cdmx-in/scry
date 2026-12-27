@@ -1,21 +1,21 @@
 # Scry and Obscura, measured
 
-Scry 0.1 against [Obscura](https://github.com/h4ckf0r0day/obscura) v0.2.9 on one job: fetch a page and print its text. Measured on 2026-12-27.
+Scry 0.1.0 against [Obscura](https://github.com/h4ckf0r0day/obscura) v0.2.9 on one job: fetch a page and print its text. Measured on 2026-12-27.
 
 ## In short
 
-- **Memory:** Scry peaked at 1.8 to 4.8 MiB, Obscura at 28 to 62 MiB.
-- **Time, local static pages:** Scry took 2.4 to 9.8 ms a call, Obscura 12 to 34 ms.
+- **Memory:** Scry peaked at 2.0 to 5.0 MiB, Obscura at 28 to 66 MiB.
+- **Time, local static pages:** Scry took 3.4 to 11.4 ms a call, Obscura 12 to 34 ms.
 - **Time, real pages:** Scry was faster on Wikipedia, the Python docs and rust-lang.org, about the same on Hacker News, and **slower on example.com**.
 - **JavaScript:** Scry **could not read** the page whose text is made by a script. Obscura could.
-- **Whole long pages:** Scry **loses badly**. Our 879 KB page took Scry 172 calls and 1.7 s, and Obscura one call and 34 ms.
+- **Whole long pages:** Scry **loses badly**. Our 879 KB page took Scry 172 calls and 2.0 s, and Obscura one call and 34 ms.
 - **Output size:** one Scry call prints less because it stops at 4,000 characters. Its text is not tighter: over a whole static page it was usually longer than Obscura's.
 
 ## What ran
 
 | | Scry | Obscura |
 |---|---|---|
-| Version | 0.1, optimised build, binary SHA-256 `d26141c178f145cf…` | v0.2.9 (`96b4956`), `obscura-x86_64-linux-no-render.tar.gz`, checked against the release's `SHA256SUMS` |
+| Version | 0.1.0, the release binary (built from a clean clone), SHA-256 `3e21a09a037c3747…` | v0.2.9 (`96b4956`), `obscura-x86_64-linux-no-render.tar.gz`, checked against the release's `SHA256SUMS` |
 | Command | `scry URL` | `obscura fetch --dump text --quiet URL` |
 | Loopback | `--allow-private` | `--allow-private-network` |
 | Program size | 3.1 MB (1.2 MB gzipped) | 60.8 MB; the download is 44.1 MB and also holds a 58.1 MB `obscura-worker`, which `fetch` ran without |
@@ -38,19 +38,19 @@ Times are milliseconds, median (lowest to highest). Memory is peak resident size
 
 | HTML size | Scry ms | Obscura ms | Scry MiB | Obscura MiB | Scry, one call | Obscura |
 |---|---|---|---|---|---|---|
-| 1.2 KB | 2.4 (1.6 to 6.2) | 12.0 (10.9 to 16.4) | 1.8 | 28.2 | 896 B | 722 B |
-| 43 KB | 2.8 (1.9 to 3.6) | 13.3 (11.7 to 19.1) | 2.0 | 28.8 | 4,149 B, cut | 32,124 B |
-| 879 KB | 9.8 (9.2 to 10.8) | 33.8 (31.7 to 39.5) | 4.8 | 37.6 | 4,149 B, cut | 665,195 B |
+| 1.2 KB | 3.4 (1.9 to 5.2) | 12.4 (10.5 to 19.5) | 2.0 | 28.0 | 896 B | 722 B |
+| 43 KB | 3.6 (2.5 to 7.8) | 12.6 (10.9 to 15.5) | 2.2 | 28.5 | 4,164 B, cut | 32,124 B |
+| 879 KB | 11.4 (10.0 to 13.4) | 33.7 (31.4 to 38.5) | 5.0 | 38.1 | 4,164 B, cut | 665,195 B |
 
-Every time includes starting a process from the test harness, about 1.4 ms (measured with `/bin/true`).
+Every time includes starting a process from the test harness, about 1.3 ms (measured with `/bin/true`). A second run of the local pages gave Scry 2.7, 3.6 and 11.5 ms, and Obscura 11.7, 13.0 and 34.1 ms.
 
 **Reading the whole page** (Scry pages through with `--from`, downloading the page again on each call):
 
 | HTML size | Scry | Obscura |
 |---|---|---|
-| 1.2 KB | 1 call, 2 ms, 896 B | 1 call, 12 ms, 722 B |
-| 43 KB | 9 calls, 23 ms, 34,134 B | 1 call, 13 ms, 32,124 B |
-| 879 KB | 172 calls, 1,717 ms, 710,029 B | 1 call, 34 ms, 665,195 B |
+| 1.2 KB | 1 call, 4 ms, 896 B | 1 call, 12 ms, 722 B |
+| 43 KB | 9 calls, 27 ms, 34,254 B | 1 call, 13 ms, 32,124 B |
+| 879 KB | 172 calls, 1,996 ms, 712,594 B | 1 call, 34 ms, 665,195 B |
 
 For an agent, each of those calls is also a tool call.
 
@@ -58,12 +58,12 @@ For an agent, each of those calls is also a tool call.
 
 | Page | Scry ms | Obscura ms | Scry MiB | Obscura MiB | Scry, one call | Obscura | Sentences found, Scry | Obscura |
 |---|---|---|---|---|---|---|---|---|
-| [example.com](https://example.com/) | 117 (111 to 122) | **84** (79 to 93) | 3.2 | 29.0 | 282 B | 1,302 B | 1 of 1 | 1 of 1 |
-| [Wikipedia: Web browser](https://en.wikipedia.org/wiki/Web_browser) | **708** (597 to 786) | 1,459 (1,210 to 1,543) | 4.2 | 61.6 | 4,763 B, cut | 28,532 B | 1 of 1 | 1 of 1 |
-| [Hacker News](https://news.ycombinator.com/) | 1,326 (1,167 to 1,335) | 1,281 (1,199 to 1,419) | 3.2 | 34.0 | 4,170 B, cut | 4,233 B | 1 of 1, in the second call | 1 of 1 |
-| [Python docs: json](https://docs.python.org/3/library/json.html) | **83** (81 to 93) | 1,072 (983 to 1,187) | 3.2 | 44.5 | 4,199 B, cut | 27,782 B | 1 of 1 | 1 of 1 |
-| [rust-lang.org](https://www.rust-lang.org/) | **116** (116 to 120) | 185 (180 to 433) | 3.2 | 44.2 | 3,848 B | 2,704 B | 2 of 2 | **1 of 2** |
-| [quotes.toscrape.com/js](https://quotes.toscrape.com/js/) | 1,165 (1,157 to 1,171) | 2,000 (1,992 to 2,154) | 2.8 | 36.5 | 232 B | 1,499 B | **0 of 1** | 1 of 1 |
+| [example.com](https://example.com/) | 120 (111 to 122) | **83** (78 to 85) | 3.2 | 28.8 | 282 B | 1,302 B | 1 of 1 | 1 of 1 |
+| [Wikipedia: Web browser](https://en.wikipedia.org/wiki/Web_browser) | **659** (626 to 752) | 1,443 (1,419 to 1,626) | 4.2 | 65.5 | 4,778 B, cut | 28,532 B | 1 of 1 | 1 of 1 |
+| [Hacker News](https://news.ycombinator.com/) | 1,243 (1,214 to 1,370) | 1,368 (1,173 to 1,657) | 3.5 | 36.3 | 4,185 B, cut | 4,236 B | 1 of 1, in the second call | 1 of 1 |
+| [Python docs: json](https://docs.python.org/3/library/json.html) | **81** (81 to 83) | 1,200 (1,058 to 1,230) | 3.5 | 47.3 | 4,214 B, cut | 27,782 B | 1 of 1 | 1 of 1 |
+| [rust-lang.org](https://www.rust-lang.org/) | **118** (114 to 348) | 176 (175 to 473) | 3.2 | 46.0 | 3,867 B | 2,704 B | 2 of 2 | **1 of 2** |
+| [quotes.toscrape.com/js](https://quotes.toscrape.com/js/) | 1,169 (1,168 to 1,172) | 1,994 (1,990 to 2,401) | 3.2 | 36.8 | 232 B | 1,499 B | **0 of 1** | 1 of 1 |
 
 The last page is a practice site for scrapers, chosen because a script writes its content. Scry's shorter time there does not count: it did not get the content.
 
@@ -72,15 +72,15 @@ With link addresses (one extra run each):
 | Page | `scry --links`, first call | `obscura fetch --dump markdown`, whole page |
 |---|---|---|
 | example.com | 282 B | 1,344 B |
-| Wikipedia | 8,683 B | 102,283 B |
-| Hacker News | 8,174 B | 9,841 B |
-| Python docs | 6,176 B | 38,325 B |
-| rust-lang.org | 5,361 B | 7,248 B |
+| Wikipedia | 8,713 B | 102,283 B |
+| Hacker News | 8,215 B | 9,843 B |
+| Python docs | 6,191 B | 38,325 B |
+| rust-lang.org | 5,380 B | 7,248 B |
 | quotes.toscrape.com/js | 408 B | 1,796 B |
 
 ### Behind the numbers
 
-- **Whole text of a page, in characters, Scry then Obscura:** Wikipedia 35,891 and 28,170; Python docs 27,674 and 27,502; Hacker News 4,943 and 4,195; rust-lang.org 3,616 and 2,694 (without its headline, see below); example.com 171 and 918; the script-made page 106 and 1,458.
+- **Whole text of a page, in characters, Scry then Obscura:** Wikipedia 35,891 and 28,170; Python docs 27,674 and 27,502; Hacker News 4,946 and 4,198; rust-lang.org 3,616 and 2,694 (without its headline, see below); example.com 171 and 918; the script-made page 106 and 1,458.
 - **Obscura's text output leaves out `title`, `header`, `nav`, `aside` and `footer` elements** (seen on a test page). That removes clutter. On rust-lang.org it also removed the headline, which sits in a `header`.
 - **Scry keeps that clutter and counts it against its 4,000 characters.** On Wikipedia, about 3,500 characters of the first call were menus and the language list before the article began. Obscura reached the same sentence after about 260.
 - example.com runs a script that adds the sentence in other languages, so Obscura printed more. Scry was slower there; we did not find out why.
