@@ -65,7 +65,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if self.path.startswith("/to?"):
             self.reply(302, {"Location": self.path.partition("?")[2]}, b"")
         elif self.path.startswith("/typed?"):
-            self.reply(200, {"Content-Type": self.path.partition("?")[2]}, b"a <b>{1}</b>\n")
+            self.reply(200, {"Content-Type": self.path.partition("?")[2]}, b"a <b>{#1}</b> {2}\n")
         elif self.path in BAD:
             self.reply(*BAD[self.path])
         elif self.path == "/host":

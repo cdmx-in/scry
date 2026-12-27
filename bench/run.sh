@@ -106,7 +106,7 @@ def reply_parts(out):
 
 
 def plain(text):
-    return re.sub(r"\s+", " ", re.sub(r"\{\d+\}|\[\d+\]", "", text))
+    return re.sub(r"\s+", " ", re.sub(r"\{#\d+\}|\[\d+\]", "", text))
 
 
 def size(data):

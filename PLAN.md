@@ -96,7 +96,7 @@ click "Sign in"
 
 - **Steps:** `open`, `click`, `fill`, `submit`, `find`, `more`, `href`. Targets are a ref or a visible label, so known flows need no prior read.
 - **Batching:** it stops at the first failed step, names it, and returns the page at that point.
-- **Output:** only the final page, about 4,000 characters by default, with controls inline (`Docs{12}`) and URLs omitted unless asked with `href`. A cursor continues from the exact cut.
+- **Output:** only the final page, about 4,000 characters by default, with controls inline (`Docs{#12}`) and URLs omitted unless asked with `href`. A cursor continues from the exact cut.
 - **Trust boundary:** one metadata line written by us, then page content, including title and page-supplied URLs, between delimiters with a per-reply random nonce. Ref-like text in the page is escaped. This reduces prompt injection but does not eliminate it.
 - **CLI:** the same steps and output, so a shell agent pays no tool schema.
 
