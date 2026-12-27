@@ -27,22 +27,33 @@ if (-not $exe) {
             catch { Die "download failed: $url ($($_.Exception.Message))" }
             if (-not (Matches $new)) { Die "the download does not match release.sha256, so it was not run: $url" }
             # Windows does not replace a program that runs, which is then one that another first run put there.
-            try { Move-Item -Force -LiteralPath $new -Destination $exe }
+            try { if (-not (Matches $exe)) { Move-Item -Force -LiteralPath $new -Destination $exe } }
             catch { if (-not (Matches $exe)) { Die "cannot write $exe ($($_.Exception.Message))" } }
         } finally { if (Test-Path -LiteralPath $new) { Remove-Item -Force -LiteralPath $new } }
     }
 }
 
-# Before 7.3, PowerShell hands on a quote inside an argument as it is, so that one argument of a page's
-# text could become several, --allow-private among them. So each is quoted here, by Windows' rules, and
-# newer versions are told not to do it again.
-$PSNativeCommandArgumentPassing = 'Legacy'
-$quoted = @($args | ForEach-Object { '"' + ("$_" -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"' })
+# PowerShell must not start the program itself. Before 7.3 it lets one argument with a quote in it become
+# several, so that words from a page could add --allow-private. And if Windows is not ready to start a
+# file, it tries again with the file's path as one more argument. So the arguments are quoted here, by
+# Windows' rules.
+$line = @($args | ForEach-Object { '"' + ("$_" -replace '(\\*)"', '$1$1\"' -replace '(\\+)\z', '$1$1') + '"' }) -join ' '
+$utf8 = [Text.UTF8Encoding]::new($false)
+$start = [Diagnostics.ProcessStartInfo]::new($exe, $line)
+$start.UseShellExecute = $false
+$start.RedirectStandardOutput = $start.RedirectStandardError = $true
+$start.StandardOutputEncoding = $start.StandardErrorEncoding = $utf8
+# A new file may be in use for a moment, by a virus scanner or by another first run.
+foreach ($try in 1..10) {
+    try { $scry = [Diagnostics.Process]::Start($start); break }
+    catch { if ($try -eq 10) { Die "cannot start $exe ($($_.Exception.Message))" }; Start-Sleep -Milliseconds 200 }
+}
+$errors = $scry.StandardError.ReadToEndAsync()
+$text = $scry.StandardOutput.ReadToEnd()
+$scry.WaitForExit()
 
-# Scry prints UTF-8, and PowerShell would otherwise read it in the console's old code page. Without a
-# console there is nothing to set.
-try { [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false) } catch { }
-# Windows PowerShell 5.1 would stop at the first line on stderr, if the caller redirects that.
-$ErrorActionPreference = 'Continue'
-& $exe @quoted
-exit $LASTEXITCODE
+# Without this, letters such as accented ones would be lost. Where there is no console it cannot be set.
+try { [Console]::OutputEncoding = $utf8 } catch { }
+if ($text) { $text.TrimEnd("`n") -split "`n" }
+[Console]::Error.Write($errors.Result)
+exit $scry.ExitCode

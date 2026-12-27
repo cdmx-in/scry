@@ -59,7 +59,7 @@ if ! matches "$dir/$exe"; then
   matches "$new" || die "the download does not match release.sha256, so it was not run: $url"
   chmod 755 "$new"
   # Windows does not replace a program that runs, which is then one that another first run put there.
-  mv -f -- "$new" "$dir/$exe" || matches "$dir/$exe" || die "cannot write $dir/$exe"
+  matches "$dir/$exe" || mv -f -- "$new" "$dir/$exe" || matches "$dir/$exe" || die "cannot write $dir/$exe"
 fi
 
 run "$dir/$exe" "$@"
