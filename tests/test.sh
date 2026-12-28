@@ -220,6 +220,11 @@ untrusted "an expired certificate" "has expired" "https://127.0.0.1:$expired/ind
 refused "a certificate file that is not there" "cannot read the certificate file" \
   --allow-private --ca-file "$pki/none.pem" "$secure/index.html"
 has "SCRY_CA_FILE is as good as --ca-file" "Fish & chips" "$(SCRY_CA_FILE=$pki/ca.pem run "$secure/index.html")"
+# As Windows writes such files: with a byte order mark, or in UTF-16.
+{ printf '\xef\xbb\xbf'; cat "$pki/ca.pem"; } > "$pki/marked.pem"
+{ printf '\xff\xfe'; sed 's/$/\r/' "$pki/ca.pem" | iconv -f US-ASCII -t UTF-16LE; } > "$pki/wide.pem"
+has "a certificate file with a byte order mark" "Fish & chips" "$(SCRY_CA_FILE=$pki/marked.pem run "$secure/index.html")"
+has "or in UTF-16" "Fish & chips" "$(SCRY_CA_FILE=$pki/wide.pem run "$secure/index.html")"
 has "--ca-file wins over it" "Fish & chips" "$(SCRY_CA_FILE=$pki/none.pem trusted "$secure/index.html")"
 SCRY_CA_FILE=$pki/none.pem refused "one that is not there" "cannot read the certificate file" --allow-private "$secure/index.html"
 SCRY_CA_FILE='' refused "an empty one is none" "not from a trusted authority" --allow-private "$secure/index.html"

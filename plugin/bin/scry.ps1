@@ -5,11 +5,13 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'   # Windows PowerShell 5.1 downloads very slowly with it on.
 function Die($why) { [Console]::Error.WriteLine("scry: $why"); exit 1 }
 
-$version = '0.3.0'
+$version = '0.3.1'
 $name = 'scry-x86_64-windows.exe'
 $url = "https://github.com/cdmx-in/scry/releases/download/v$version/$name"
 
 $exe = $env:SCRY_BINARY
+# A relative path is meant from the folder that PowerShell is in, which Windows would not take it from.
+if ($exe -match '[\\/]') { $exe = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($exe) }
 if (-not $exe) {
     $want = @(Get-Content -LiteralPath "$PSScriptRoot/../release.sha256" | Where-Object { $_ -cmatch "^[0-9a-f]{64}  $([regex]::Escape($name))$" })
     if ($want.Count -ne 1) { Die "release.sha256 holds no hash for $name, so there is no release to run (set SCRY_BINARY to your own build)" }
@@ -56,6 +58,16 @@ $scry.WaitForExit()
 
 # Without this, letters such as accented ones would be lost. Where there is no console it cannot be set.
 try { [Console]::OutputEncoding = $utf8 } catch { }
+# PowerShell makes its writer for redirected text at the first thing it prints, and keeps it, with the
+# encoding of then. So one made before this is dropped, and it makes a new one. These are PowerShell's own
+# internals: where they are not as expected, nothing is changed. Not for XML, which would begin again.
+try {
+    $private = [Reflection.BindingFlags]'Instance,NonPublic'
+    $console = $Host.GetType().GetProperty('ExternalHost', $private).GetValue($Host)
+    if ("$($console.GetType().GetProperty('OutputFormat', $private).GetValue($console))" -eq 'Text') {
+        $console.GetType().GetFields($private) | Where-Object Name -match 'utputSerializer$' | ForEach-Object { $_.SetValue($console, $null) }
+    }
+} catch { }
 if ($text) { $text.TrimEnd("`n") -split "`n" }
 [Console]::Error.Write($errors.Result)
 exit $scry.ExitCode

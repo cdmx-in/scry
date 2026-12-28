@@ -48,21 +48,22 @@ unset SCRY_BINARY SCRY_CA_FILE
 failed=0
 ok() { echo "ok    $shell: $1"; }
 bad() { echo "FAIL  $shell: $1"; failed=1; }
-# With "folder" set, the shell goes to that folder first.
+# With "folder" set, the shell goes to that folder first. PowerShell also runs what is in "before", and takes
+# the flags in "flags".
 start() {
   if [ "$shell" = bash ]; then
     (cd "${folder:-.}" && timeout 60 "$work/plugin/bin/scry" "$@" 2>&1)
     return
   fi
   # As Claude writes it: flags bare, and everything else in single quotes.
-  local command="Set-Location '${folder:-.}'; & \"$work/plugin/bin/scry.ps1\"" argument
+  local command="${before:-}Set-Location '${folder:-.}'; & \"$work/plugin/bin/scry.ps1\"" argument
   for argument in "$@"; do
     case $argument in
       --allow-private | --links | --from | --max | --find | --ca-file) command+=" $argument" ;;
       *) command+=" '${argument//\'/\'\'}'" ;;
     esac
   done
-  MSYS2_ARG_CONV_EXCL='*' timeout 120 "$shell" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$command ${redirect:-}; exit \$LASTEXITCODE" 2>&1
+  MSYS2_ARG_CONV_EXCL='*' timeout 120 "$shell" -NoProfile -NonInteractive ${flags:-} -ExecutionPolicy Bypass -Command "$command ${redirect:-}; exit \$LASTEXITCODE" 2>&1
 }
 has() { if [[ $3 == *"$2"* ]]; then ok "$1"; else bad "$1: no '$2' in: $(head -c 400 <<< "$3")"; fi; }
 hasnt() { if [[ $3 == *"$2"* ]]; then bad "$1: found '$2'"; else ok "$1"; fi; }
@@ -118,6 +119,9 @@ for shell in $shells; do
   SCRY_CA_FILE=$ca refused "SCRY_CA_FILE is a certificate file too" "the TLS exchange failed" --allow-private "https://127.0.0.1:$port/"
   SCRY_CA_FILE=$ca.none refused "and it has to be there" "cannot read the certificate file" --allow-private "https://127.0.0.1:$port/"
   has "SCRY_BINARY runs your own build" "usage: scry" "$(SCRY_BINARY=$scry start --help)"
+  mkdir -p "$work/own" && cp "$scry" "$work/own/$exe"
+  has "a relative one is meant from the folder that the shell is in" "usage: scry" \
+    "$(folder=$work/own SCRY_BINARY=./$exe start --help)"
 
   if [ "$shell" = bash ]; then
     # The curl of Windows cannot open every path that Git Bash can.
@@ -135,6 +139,14 @@ for shell in $shells; do
     rm -r "$bash_work/bash-cache"
     has "a first run that another one overtakes" "200 $page" "$(PATH=$bash_work/slow:$PATH start --allow-private "$page")"
     [ "$(left | wc -l)" = 1 ] && ok "leaves nothing behind" || bad "in the cache: $(left)"
+  fi
+  # PowerShell keeps the writer that it made for the first thing it printed, with the encoding of then.
+  [ "$shell" = bash ] || has "text is UTF-8 after something else was printed" "café あ in" \
+    "$(before="[Console]::OutputEncoding = [Text.Encoding]::GetEncoding(437); 'first'; " start --allow-private --find 'line 300.' "$page")"
+  if [ "$shell" != bash ]; then
+    output=$(flags='-OutputFormat XML' before="'first'; " start --help)
+    has "where PowerShell writes XML, what came before is kept" ">first<" "$output"
+    has "and so is what scry says" "usage: scry" "$output"
   fi
   [ "$shell" = bash ] || redirect='2>&1' refused "an error in a redirected PowerShell" "private address" "$page"
 done

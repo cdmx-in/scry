@@ -43,7 +43,7 @@ const MAX_REDIRECTS: u32 = 5;
 /// The longest wait for one connection or read, and for everything together.
 const STEP_SECS: u64 = 10;
 const TOTAL_SECS: u64 = 30;
-const AGENT: &str = "scry/0.3.0 (+https://github.com/cdmx-in/scry)";
+const AGENT: &str = "scry/0.3.1 (+https://github.com/cdmx-in/scry)";
 
 struct Page {
     status: u32,

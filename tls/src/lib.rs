@@ -92,6 +92,17 @@ fn add_windows_roots(roots: &mut RootCertStore) {
     }
 }
 
+/// The text of a certificate file, as the PEM reader takes it. Windows editors may put a byte order mark
+/// before it, and Windows PowerShell writes UTF-16.
+fn pem_text(path: &str) -> std::io::Result<Vec<u8>> {
+    let bytes = std::fs::read(path)?;
+    if let Some(wide) = bytes.strip_prefix(&[0xff, 0xfe]) {
+        let wide: Vec<u16> = wide.chunks_exact(2).map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect();
+        return Ok(String::from_utf16_lossy(&wide).into_bytes());
+    }
+    Ok(bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes).to_vec())
+}
+
 // ponytail: ring, which lacks post-quantum key exchange. aws-lc-rs has it but takes more to build.
 #[allow(deprecated)]
 fn config(ca_file: &str) -> Result<ClientConfig, &'static str> {
@@ -102,7 +113,7 @@ fn config(ca_file: &str) -> Result<ClientConfig, &'static str> {
     if !ca_file.is_empty() {
         let unreadable = "cannot read the certificate file";
         let built_in = roots.len();
-        for certificate in CertificateDer::pem_file_iter(ca_file).map_err(|_| unreadable)? {
+        for certificate in CertificateDer::pem_slice_iter(&pem_text(ca_file).map_err(|_| unreadable)?) {
             roots.add(certificate.map_err(|_| unreadable)?).map_err(|_| unreadable)?;
         }
         if roots.len() == built_in {
