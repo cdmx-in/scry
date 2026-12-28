@@ -44,6 +44,7 @@ publish() { mkdir -p "$work/site/v$version"; for name in $names; do cp "$scry" "
 pin() { for name in $names; do echo "$1  $name"; done > "$work/plugin/release.sha256"; }
 export LOCALAPPDATA=$work/powershell-cache
 unset SCRY_BINARY SCRY_CA_FILE
+unset NoDefaultCurrentDirectoryInExePath # It would hide that Windows looks for a program where a shell started.
 
 failed=0
 ok() { echo "ok    $shell: $1"; }
@@ -122,6 +123,13 @@ for shell in $shells; do
   mkdir -p "$work/own" && cp "$scry" "$work/own/$exe"
   has "a relative one is meant from the folder that the shell is in" "usage: scry" \
     "$(folder=$work/own SCRY_BINARY=./$exe start --help)"
+  # One named without a folder. Where the shell starts lies a file of the same name, which is not to run.
+  cp "$scry" "$work/own/own-$exe"
+  mkdir -p "$work/decoy" && echo "not a program" > "$work/decoy/own-$exe" && chmod +x "$work/decoy/own-$exe"
+  has "a bare name is looked for on PATH, not where the shell started" "usage: scry" \
+    "$(cd "$work/decoy" && PATH=$bash_work/own:$PATH SCRY_BINARY=own-$exe start --help)"
+  [ "$shell" = bash ] || has "and if it is not on PATH, nothing runs" "not on PATH" \
+    "$(cd "$work/decoy" && SCRY_BINARY=own-$exe start --help)"
 
   if [ "$shell" = bash ]; then
     # The curl of Windows cannot open every path that Git Bash can.
