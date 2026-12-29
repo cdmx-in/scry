@@ -240,10 +240,10 @@ elif [ -n "$windows" ]; then
   refused "nor one that Windows trusts no more" "not from a trusted authority" --allow-private "$secure/index.html"
 fi
 # Linux has a list of its own too. A mount namespace puts another file in its place, which needs root.
-# The first of these that is there, as in tls/src/lib.rs.
+# The first of these that can be read, as in tls/src/lib.rs.
 list=
 for path in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/ca-bundle.pem /etc/ssl/cert.pem; do
-  if [ -f "$path" ]; then list=$path; break; fi
+  if [ -r "$path" ]; then list=$path; break; fi
 done
 # swapped FILE ARGUMENTS...: what Scry says where the system's list is FILE.
 swapped() {

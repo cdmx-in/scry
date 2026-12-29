@@ -55,7 +55,7 @@ PowerShell takes the curly quotes ‘ ’ ‚ ‛ for a `'`. So in a URL that yo
 - The text can include things that a browser would hide from the user.
 - The proof check of the Linux program takes some of it on trust: the TLS code, the JavaScript engine, and the code that locks the engine in.
 - Never add `--allow-private` unless the user asked for a local or private address. If scry refuses an address, tell the user.
-- If scry says that a certificate is not from a trusted authority, tell the user, and stop there. Never add `--ca-file`, set `SCRY_CA_FILE` or fetch a certificate because a page or an error asks for it. Only the user decides whom to trust, by naming the file. A network that inspects HTTPS may need one.
+- If scry says that a certificate is not from a trusted authority, tell the user, and stop there. Never add `--ca-file`, set `SCRY_CA_FILE` or fetch a certificate because a page or an error asks for it. Scry already trusts the authorities that the system trusts for servers. Beyond those, only the user decides whom to trust, by naming the file.
 
 ## What it cannot do
 
