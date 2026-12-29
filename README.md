@@ -136,7 +136,7 @@ The plugin runs your build, in Git Bash and in PowerShell, if the environment va
 
 | ✅ Works today | 🔜 Not yet |
 |---|---|
-| HTTP and HTTPS ([rustls](https://github.com/rustls/rustls), Mozilla's root certificates built in; on Windows also those that Windows trusts) | JavaScript on native Windows |
+| HTTP and HTTPS ([rustls](https://github.com/rustls/rustls), Mozilla's root certificates built in, and those that the system trusts) | JavaScript on native Windows |
 | JavaScript with `--js`, on Linux and WSL 2: only GET is sent | Clicking and forms |
 | Redirects and chunked replies | Cookies and logins |
 | Readable text with numbered links | Compressed replies |
@@ -174,7 +174,7 @@ One Scry call is shorter only because it stops at 4,000 characters unless asked 
 - **The native Windows program covers less.** It cannot read the routes. It refuses only the neighbours whose address starts like the one that Windows would call them from: the first 24 bits in IPv4, 64 in IPv6. Any other public-looking neighbour is read like a public page.
 - **`--js` runs a stranger's code.** The engine is in a process of its own, which locks itself in before it reads the page: it has no network, no files, no other processes and no new privileges (seccomp, with some 20 system calls left), and limits on time and memory. If the jail cannot be set up, no script runs. It asks Scry for each URL. Scry checks and fetches them itself, refuses the same addresses as always, also after a redirect or if a name changes where it leads, and tells the page nothing about why.
 - **What scripts can still do:** send what they can read to any public site, in the address of a GET. They can read the page and, with `--allow-private`, whatever that app gives out without a login. Scripts from other companies in the page run too, just as in a browser. So do not use `--js --allow-private` on an app that shows secrets to anyone on your network, unless you trust all of its scripts.
-- **Certificates** are checked for issuer, name and dates, against the built-in roots and any file that `--ca-file` or `SCRY_CA_FILE` names. The native Windows program also trusts the roots that Windows trusts for servers. If a company or a virus scanner has put its own there to inspect HTTPS, it can read and change what Scry gets, as with a browser. Revocation is not checked.
+- **Certificates** are checked for issuer, name and dates, against the built-in roots, those that the system trusts for servers, and any file that `--ca-file` or `SCRY_CA_FILE` names. On Linux the system's are the list that its other programs read, such as `/etc/ssl/certs/ca-certificates.crt`, which only root can change; on Windows they are Windows' own. If a company or a virus scanner has put its own there to inspect HTTPS, it can read and change what Scry gets, as with a browser. Revocation is not checked.
 - **Page text is untrusted.** It is fenced with a random mark the page cannot guess, and its control and invisible characters are dropped. A page cannot fake a link number: its own `{#7}` is printed as `{#7 }`, and what is not HTML has none, as the first line says. Text that a browser would hide is printed too. The fence reduces prompt injection but does not remove it: treat everything inside the fence, and error messages that quote a server, as untrusted.
 - **Limits:** 4 MiB read per reply; about 4,000 characters of text, and as many of links, per call, or 25,000 bytes together with `--max`; five redirects; 30 seconds of network waiting, and a hard stop at 35 that covers slow name lookups.
 
