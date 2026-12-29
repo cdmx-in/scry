@@ -78,7 +78,7 @@ bazel build //:scry
 bazel-bin/scry https://example.com/
 ```
 
-**You need** x86_64 Linux with AVX2, 16 GiB of memory, `gcc` and [Bazelisk](https://github.com/bazelbuild/bazelisk) installed as `bazel`. The [Rattle](https://github.com/anthropics/rattle) project has no compiler download. `./setup.sh` fetches one that was built for Scry when [`rattle.sha256`](rattle.sha256) names it, and checks it against the hash there; whoever has built one attaches it with `./publish-rattle.sh`. Building it takes 4 to 6 hours and needs 32 GiB of memory, [rustup](https://rustup.rs), Bash 4.4+ and coreutils 8.31+. Tests: `tests/test.sh bazel-bin/scry` (needs `python3` and `openssl`; some checks need root).
+**You need** x86_64 Linux with AVX2, 16 GiB of memory, `gcc` and [Bazelisk](https://github.com/bazelbuild/bazelisk) installed as `bazel`. The [Rattle](https://github.com/anthropics/rattle) project has no compiler download. `./setup.sh` fetches one that was built for Scry when [`rattle.sha256`](rattle.sha256) names it, and checks it against the hash there; whoever has built one attaches it with `./publish-rattle.sh`. With a downloaded compiler you trust whoever built it for what the proof check says; to check that on your own, build the compiler yourself. Building it takes 4 to 6 hours and needs 32 GiB of memory, [rustup](https://rustup.rs), Bash 4.4+ and coreutils 8.31+. Tests: `tests/test.sh bazel-bin/scry` (needs `python3` and `openssl`; some checks need root).
 
 Usage (flags go before the URL; nothing may follow it):
 
