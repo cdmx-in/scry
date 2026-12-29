@@ -12,6 +12,13 @@ $url = "https://github.com/cdmx-in/scry/releases/download/v$version/$name"
 $exe = $env:SCRY_BINARY
 # A relative path is meant from the folder that PowerShell is in, which Windows would not take it from.
 if ($exe -match '[\\/]') { $exe = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($exe) }
+elseif ($exe) {
+    # A bare name is looked for on PATH only, as in Git Bash. Windows would first look in the folder where
+    # PowerShell was started. Not a batch file: cmd would read the words of a page as commands.
+    $found = Get-Command -Name $exe -CommandType Application -ErrorAction Ignore | Where-Object Extension -notin '.bat', '.cmd' | Select-Object -First 1
+    if (-not $found) { Die "SCRY_BINARY is $exe, which is not on PATH" }
+    $exe = $found.Source
+}
 if (-not $exe) {
     $want = @(Get-Content -LiteralPath "$PSScriptRoot/../release.sha256" | Where-Object { $_ -cmatch "^[0-9a-f]{64}  $([regex]::Escape($name))$" })
     if ($want.Count -ne 1) { Die "release.sha256 holds no hash for $name, so there is no release to run (set SCRY_BINARY to your own build)" }
