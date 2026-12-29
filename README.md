@@ -69,16 +69,16 @@ Take the binary from the [latest release](https://github.com/cdmx-in/scry/releas
 ```sh
 # 1. Clone
 git clone https://github.com/cdmx-in/scry && cd scry
-# 2. Give it a Rattle compiler. None yet? Run ./setup.sh alone and follow what it prints
-#    (building the compiler takes hours)
-./setup.sh /path/to/rattle
+# 2. Give it a Rattle compiler: ./setup.sh alone downloads one if a release here has it, and
+#    says how to build it if not (that takes hours). Have one already? ./setup.sh /path/to/rattle
+./setup.sh
 # 3. Proof check, then compile
 bazel build //:scry
 # 4. Read a page
 bazel-bin/scry https://example.com/
 ```
 
-**You need** x86_64 Linux with AVX2, 16 GiB of memory, `gcc` and [Bazelisk](https://github.com/bazelbuild/bazelisk) installed as `bazel`. There is no [Rattle](https://github.com/anthropics/rattle) compiler download: building it takes 4 to 6 hours and needs 32 GiB of memory, [rustup](https://rustup.rs), Bash 4.4+ and coreutils 8.31+. Tests: `tests/test.sh bazel-bin/scry` (needs `python3` and `openssl`; some checks need root).
+**You need** x86_64 Linux with AVX2, 16 GiB of memory, `gcc` and [Bazelisk](https://github.com/bazelbuild/bazelisk) installed as `bazel`. The [Rattle](https://github.com/anthropics/rattle) project has no compiler download. `./setup.sh` fetches one that was built for Scry when [`rattle.sha256`](rattle.sha256) names it, and checks it against the hash there; whoever has built one attaches it with `./publish-rattle.sh`. Building it takes 4 to 6 hours and needs 32 GiB of memory, [rustup](https://rustup.rs), Bash 4.4+ and coreutils 8.31+. Tests: `tests/test.sh bazel-bin/scry` (needs `python3` and `openssl`; some checks need root).
 
 Usage (flags go before the URL; nothing may follow it):
 
