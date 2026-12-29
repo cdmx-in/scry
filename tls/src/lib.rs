@@ -92,6 +92,24 @@ fn add_windows_roots(roots: &mut RootCertStore) {
     }
 }
 
+/// Adds the roots that this system trusts for servers, such as that of a company's own proxy: the
+/// list that its other programs read, which only root can change. The first one found is used. One
+/// that is missing or cannot be read adds nothing, and is no error.
+#[cfg(not(windows))]
+fn add_system_roots(roots: &mut RootCertStore) {
+    const LISTS: [&str; 4] = [
+        "/etc/ssl/certs/ca-certificates.crt", // Debian, Ubuntu, Arch
+        "/etc/pki/tls/certs/ca-bundle.crt",   // Fedora, RHEL
+        "/etc/ssl/ca-bundle.pem",             // openSUSE
+        "/etc/ssl/cert.pem",                  // Alpine
+    ];
+    let Some(list) = LISTS.iter().find_map(|path| std::fs::read(path).ok()) else { return };
+    // One that rustls cannot read is of no use, and no reason to do without the others.
+    for certificate in CertificateDer::pem_slice_iter(&list).flatten() {
+        let _ = roots.add(certificate);
+    }
+}
+
 /// The text of a certificate file, as the PEM reader takes it. Windows editors may put a byte order mark
 /// before it, and Windows PowerShell writes UTF-16.
 fn pem_text(path: &str) -> std::io::Result<Vec<u8>> {
@@ -110,6 +128,8 @@ fn config(ca_file: &str) -> Result<ClientConfig, &'static str> {
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     #[cfg(windows)]
     add_windows_roots(&mut roots);
+    #[cfg(not(windows))]
+    add_system_roots(&mut roots);
     if !ca_file.is_empty() {
         let unreadable = "cannot read the certificate file";
         let built_in = roots.len();
