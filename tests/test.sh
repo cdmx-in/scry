@@ -240,20 +240,24 @@ elif [ -n "$windows" ]; then
   refused "nor one that Windows trusts no more" "not from a trusted authority" --allow-private "$secure/index.html"
 fi
 # Linux has a list of its own too. A mount namespace puts another file in its place, which needs root.
-list=/etc/ssl/certs/ca-certificates.crt
+# The first of these that is there, as in tls/src/lib.rs.
+list=
+for path in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/ca-bundle.pem /etc/ssl/cert.pem; do
+  if [ -f "$path" ]; then list=$path; break; fi
+done
 # swapped FILE ARGUMENTS...: what Scry says where the system's list is FILE.
 swapped() {
   timeout 60 unshare -m bash -c 'mount --bind "$1" "$2" && shift 2 && exec "$@"' _ "$1" "$list" "$scry" --allow-private "${@:2}" 2>&1
 }
 if [ -n "$windows" ]; then
   :
-elif [ -f "$list" ] && unshare -m true 2> /dev/null; then
+elif [ -n "$list" ] && unshare -m true 2> /dev/null; then
   has "an authority that the system trusts" "Fish & chips" "$(swapped "$pki/ca.pem" "$secure/index.html")"
   has "and still not for another name" "for another name" "$(swapped "$pki/ca.pem" "https://127.0.0.1:$wrong/index.html")"
   has "a list with no certificate in it adds none" "not from a trusted authority" "$(swapped "$pki/ca.key" "$secure/index.html")"
   has "and is no error" "Fish & chips" "$(swapped "$pki/ca.key" --ca-file "$pki/ca.pem" "$secure/index.html")"
 else
-  echo "skip  the checks of the system's own list need root, unshare and $list"
+  echo "skip  the checks of the system's own list need root, unshare and such a list"
 fi
 refused "https: private addresses are refused" "private address" --ca-file "$pki/ca.pem" "$secure/index.html"
 refused "https: private names are refused" "private address" --ca-file "$pki/ca.pem" "https://localhost:$tls/"
