@@ -68,6 +68,7 @@ certificate good DNS:localhost,IP:127.0.0.1,IP:93.184.216.34 -days 2
 certificate wrong DNS:other.test -days 2
 certificate expired IP:127.0.0.1 -startdate 20200101000000Z -enddate 20200102000000Z
 
+: > "$site.log" # So that it is there to read, however slow the server is to start.
 python3 -I -u "$here/server.py" 127.0.0.1 0 "$site" "$pki/good" "$pki/wrong" "$pki/expired" > "$site.log" 2>&1 &
 server=$!
 ports=
@@ -441,7 +442,7 @@ has "a link number cannot be faked in pieces" $'\n{#1 } {#1 } {#1 } {#1 } {#1\u2
 [ "$(grep -o '{#1}' <<< "$code" | wc -l)" = 2 ] && ok "only the real one is there" || bad "a page faked a link number"
 hasnt "nor one that is not strictly a number" "wrong.example" "$code"
 hasnt "a template in pre stays hidden" "hiddenText" "$code"
-has "options and captions have lines of their own" $'\nAlpha\nBeta\npicture\ncaption' "$code"
+has "a caption has a line of its own" $'\n[select: Alpha | Beta]\npicture\ncaption' "$code"
 
 # Parts of a page
 parts=$(run --links "$base/parts.html")
@@ -464,13 +465,191 @@ has "unless the redirect has its own" $'top\nThird part\n' "$(run "$base/to-part
 has "--find sees over a link number" "Read the manual{#5} first" "$(run --find "THE MANUAL first" "$base/parts.html")"
 has "links start from <base>" "{#1} $base/docs/v2/next.html" "$(run --links "$base/base.html")"
 
+# Elements that only a style sheet keeps apart
+# seen NAME HTML TEXT: that page's text, line by line.
+seen() {
+  printf '%s' "$2" > "$site/seen.html"
+  local text; text=$(body "$(run "$base/seen.html")")
+  [ "$text" = "$3" ] && ok "$1" || bad "$1: '$text'"
+}
+seen "items that touch are kept apart" '<span>Head Baker</span><span>Kitchen</span><span>Lyon</span>' "Head Baker Kitchen Lyon"
+seen "in any order" '<span>Lyon</span><span>Kitchen</span><span>Head Baker</span>' "Lyon Kitchen Head Baker"
+seen "also with a link after them" '<span>Lyon</span><span>Kitchen</span><span>Head Baker</span> <a href=/x>x</a>' "Lyon Kitchen Head Baker x{#1}"
+seen "a word in pieces stays one" '<span>H</span>ello <span>H</span><span>ello</span> <b>un</b><i>believable</i> <span>N</span><span>ASA</span>' \
+  "Hello Hello unbelievable NASA"
+seen "a name with a capital inside too" '<p><span>Java</span><span>Script</span></p><p>Use <b>Git</b><b>Hub</b> now</p>' $'JavaScript\nUse GitHub now'
+seen "and a first letter before a phrase" '<span>O</span><span>nce upon a time</span> <span>N</span><span>ASA SAID SO</span>' "Once upon a time NASA SAID SO"
+seen "a number beside a word" '<span>21</span><span>November</span><span>2026</span> CO<sub>2</sub> <span>5</span><span>th</span> <span>3</span><span>D</span> <span>May</span><span>1</span> <i>km</i><b>2</b>' \
+  "21 November 2026 CO2 5th 3D May 1 km2"
+seen "code is left alone" '<code><span>get</span><span>Foo bar</span></code><pre><span>a b</span><span>C</span></pre>' $'getFoo bar\na bC'
+seen "buttons and labels are kept apart" '<button>save</button><button>cancel</button><label>one</label><label>two</label>, three' "save cancel one two, three"
+seen "blocks that ran into the next line" '<fieldset><legend>Size</legend><b>small</b></fieldset><details><summary>More</summary>text</details>' \
+  $'Size\nsmall\nMore\ntext'
+
+# Form fields, read only
+seen "a field says what it is" '<label>Email <input type=email required></label>' "Email [email, required]"
+seen "a list says what is selected" '<select><option>Red</option><option selected>Blue</option></select>' "[select: Red | *Blue*]"
+seen "and is one line, however it is written" $'<select name=x required>\n <optgroup label=y><option value=1> Red\n <option selected>\n  Dark <b>blue</b>\n <!-- <option>Old --></optgroup></select>!' \
+  "[select, required: Red | *Dark blue*] !"
+seen "boxes that are ticked" '<input type=checkbox checked>Tea<input type=radio>Milk<input type="RADIO" checked disabled>None<input type=checkbox role=button>' \
+  "[checkbox, checked] Tea [radio] Milk [radio, checked, disabled] None"
+seen "what a field holds, or suggests" '<input value="a  &amp; {#1}"><input type=odd placeholder="Your name"><textarea required>one
+<b>two</b></textarea><input type=submit value="Log in">' "[text: a & {#1 }] [text, placeholder: Your name] [textarea, required: one <b>two</b>] [submit: Log in]"
+secrets=$'<input type=password value=secret1 required><input type=hidden name=t value=secret2>\n<input type="Hidden" value=secret3><input hidden value=secret4>
+<textarea hidden>secret5</textarea><input autocomplete="section-x current-password" value=secret6><input type="PASSWORD" value=secret7><input type="&#112;assword" value=secret8>'
+seen "no value of a password or a hidden field" "$secrets" "[password, required] [text] [password] [password]"
+seen "a field in a template is not there" '<p>a<template><input><select><option selected></template>b<svg><select><option></select></svg></p><option>c' $'ab\nc'
+seen "nor in what never ends" '<p>a<textarea>b <input type=hidden value=secret><a href=/x>c</a><textarea>d</p><p>e' $'a [textarea] b c{#1} [textarea] d\ne'
+seen "a list that never ends hides nothing" '<select><option>one<p>two <a href=/x>three</a></p>' $'[select: one\ntwo three{#1}'
+
+# Named characters
+seen "named characters" '<p>Caf&eacute; costs &euro;3 at 20&deg;C</p>' "Café costs €3 at 20°C"
+seen "the first, the last, and some between" '&AElig;&zwnj;&zwj;&zscr;&Zscr;&CounterClockwiseContourIntegral;&fjlig;&NotEqualTilde;&thetasym;' $'Æ\u200c\u200d𝓏𝒵∳fj≂̸ϑ'
+seen "the old ones need no semicolon" 'a &lt b &copy 2026 caf&eacute, &euro 5 &notit; &hellipx &nosuch; &; &' "a < b © 2026 café, &euro 5 &notit; &hellipx &nosuch; &; &"
+seen "numbers that mean Windows-1252" 'don&#146;t &#x80;5 &#150; &#233; &#x1F600; &#9999999999; &#xD800; &#12' "don’t €5 – é 😀 &#9999999999; &#xD800; &#12"
+seen "a link number cannot be faked with names" '&lbrace;&num;1&rcub; &lcub;&num;1&rbrace;<a href=/>x</a>' "{#1 } {#1 }x{#1}"
+printf '<a href="/?a=1&copy=2&reg=3&amp;d=&eacute;&notin;&lang">x</a>' > "$site/seen.html"
+has "in a link, a parameter keeps its name" "{#1} $base/?a=1&copy=2&reg=3&d=%C3%A9%E2%88%89&lang" "$(run --links "$base/seen.html")"
+
+# A link that a hidden part cuts across
+seen "a link that ends inside a hidden part" '<a href=/a><p>café text</p><svg></a></svg><p>after</p>' $'café text{#1}\nafter'
+seen "with text before that end" '<a href=/a>text<svg><title>icon</title></a></svg> after' "text{#1} after"
+seen "or where another one starts there" '<a href=/a>text<svg><a href=/b>icon</a></svg> after <a href=/c>c</a>' "text{#1} after c{#2}"
+seen "and in parts inside parts" '<a href=/a>é<template><svg></a></svg><a href=/b></template>z' "é{#1}z"
+has "that link is listed" "{#1} $base/a" "$(run --links "$base/seen.html")"
+seen "a cell with a link and no words is not blank" '<table><tr><td></td><td><a href=/a><img></a></td><td>b</td></tr></table>' "(blank) {#1} b"
+printf '<table><tr><td></td><a href=/a><p>foo</p><td></a>bar</td></tr></table>' > "$site/seen.html"
+hasnt "a link number stays whole beside an empty cell" "{(blank)" "$(run "$base/seen.html")"
+
+# Menus on a page too long for one call
+items() { for n in $(seq "$2"); do echo "<li><a href=/$1/$n>$1 $n é</a></li>"; done; }
+article() { echo "<h1>Heading</h1><p>The first sentence.</p>"; for n in $(seq 400); do echo "<p>Paragraph number $n.</p>"; done; }
+{ echo "<title>Long</title><body><div>Banner</div><nav><ul>$(items menu 300)</ul></nav><main><header><ul>$(items language 300)</ul></header>"
+  echo "<nav><a href=/logo><img></a>$(items tab 5)</nav><a href=/icon><img></a>$(article)</main><footer>The end</footer>"; } > "$site/menus.html"
+first=$(run --links "$base/menus.html")
+has "a long page starts with its title and its text" $'\nLong\n{#607}\nHeading\nThe first sentence.\n' "$first"
+[[ $(head -1 <<< "$first") =~ ^"200 $base/menus.html · "([0-9]+)" characters of menus and page header left out; --from 0 shows them"$ ]] &&
+  ok "the first line says what is left out, and how to get it" || bad "the first line says: $(head -1 <<< "$first")"
+[ "${#first}" -gt 4000 ] && ok "other text takes their place" || bad "only ${#first} characters"
+hasnt "their links are not listed" "/menu/" "$first"
+has "those of the text are" "{#607} $base/icon"$'\n' "$first"
+all=$(run --links --from 0 "$base/menus.html")
+has "--from 0 shows them" $'\nLong\nBanner\nmenu 1 é{#1}\n' "$all"
+has "with their links" "{#1} $base/menu/1"$'\n' "$all"
+hasnt "and leaves nothing out" "left out" "$all"
+next=$(sed -n 's/^\[[0-9a-f]*\] [0-9]* more characters, from --from \([0-9]*\)$/\1/p' <<< "$first")
+# Both parts without their notes and the line that they are cut in, put together again.
+both=$({ sed '1,2d' <<< "$first"; run --from "${next:-0}" "$base/menus.html" | sed '1,2d'; } | grep -v '^\[\|^{#[0-9]*} h\|^---' | tr -d '\n')
+[[ Long{#607}$(article | sed 's/<[^>]*>//g; s/Heading/&/' | tr -d '\n') == "$both"* ]] && ok "the next part starts where the first one stops" ||
+  bad "--from ${next:-(none)} does not go on where the first part stops"
+{ echo "<title>Pre</title>$(article)<nav><pre>"; echo; echo; echo "</pre></nav>"; } > "$site/seen.html"
+has "a menu with no text at the end of the page" "The first sentence." "$(run "$base/seen.html")"
+{ echo "<a href=/x><title>é</title></a><p>Banner</p><main>$(article)"; } > "$site/seen.html"
+has "a link around the title keeps its number" $'\né{#1}\nHeading\n' "$(run "$base/seen.html")"
+has "--find looks in the menus too" "menu 250 é{#250}" "$(run --find "menu 250" "$base/menus.html")"
+{ echo "<title>Short</title><nav>$(items menu 20)</nav><main>$(items entry 20)</main>"; } > "$site/seen.html"
+page=$(run "$base/seen.html")
+has "a page that fits in one call keeps its menus" "menu 1 é{#1}" "$page"
+hasnt "and says nothing of them" "left out" "$page"
+{ echo "<title>Index</title><nav>$(items menu 400)</nav><p>Few words.</p>"; } > "$site/seen.html"
+has "nor does one that is all menu lose it" "menu 1 é{#1}" "$(run "$base/seen.html")"
+{ echo "<title>Odd</title><nav><p>never closed</p>$(article)"; } > "$site/seen.html"
+has "a menu that never ends hides nothing" "never closed" "$(run "$base/seen.html")"
+{ echo "<title>Tags</title><header><ul>$(items tag 5)</ul></header>$(article)"; } > "$site/seen.html"
+has "a short list in a header is no menu" "tag 1 é{#1}" "$(run "$base/seen.html")"
+{ echo "<p>Notice</p><div class=x role=main>$(article)</div>"; } > "$site/seen.html"
+has "role=main counts as well" $'\nHeading' "$(run "$base/seen.html" | sed -n '2,3p')"
+has "a URL's # still starts at its part" "starts at the part the URL names" "$(sed -i 's/<h1>/<h1 id=top>/' "$site/menus.html"; run "$base/menus.html#top")"
+
+# A page made to be slow
+# quick NAME PIECE COUNT PIECE COUNT...: such a page of 4 MiB or less is read in good time.
+quick() {
+  python3 -I -c 'import sys; print("".join(piece * int(count) for piece, count in zip(sys.argv[2::2], sys.argv[3::2])))' "$@" > "$site/slow.html"
+  local started=$SECONDS
+  timeout 60 "$scry" --allow-private "$base/slow.html" > /dev/null 2>&1 && [ $((SECONDS - started)) -lt 6 ] && ok "quick: $1" ||
+    bad "quick: $1: $((SECONDS - started)) seconds"
+}
+quick "menus and links" '<nav>x</nav>' 160000 '<a href=x>y</a>' 130000
+quick "hidden parts that never end, and links" '<svg>' 400000 '<a href=x>y</a>' 130000
+quick "lists, texts and titles that never end" '<select>' 180000 '<title>' 180000 '<option selected>a' 60000 '<textarea>' 10
+quick "blocks that never end" '<ul>' 300000 '</nav>' 300000 '<header>' 90000
+quick "signs that are no character" '&#' 700000 '&a' 700000 '&' 1000000
+quick "elements that touch" '<span>a</span><span>B</span>' 140000 '<span>c d</span><span>E</span>' 1
+quick "cells and links" '<td></td>' 200000 '<td><a href=x>y</a>' 100000
+
+# For test scripts: the exit status
+# exits CODE NAME ARGUMENTS...
+exits() {
+  local code=0 output
+  output=$(run "${@:3}") || code=$?
+  [ $code = "$1" ] && ok "$2" || bad "$2: exit $code"
+  said=$output
+}
+exits 0 "a missing page is no failure by itself" "$base/none.html"
+exits 1 "but is one with --fail" --fail "$base/none.html"
+has "which says why" "scry: the status is 404" "$said"
+has "and still prints the page" "404 $base/none.html"$'\n--- page text' "$said"
+exits 0 "a page that is there does not fail" --fail "$base/docs"
+exits 0 "--expect finds the text, whatever its case" --expect "FISH & chips" "$base/index.html"
+exits 1 "and fails without it" --expect "no such words" "$base/index.html"
+has "which it says too" "scry: the page does not say what --expect asks for" "$said"
+exits 0 "wherever it is on the page" --max 100 --expect "number 399." "$base/long.html"
+exits 0 "also in a menu that is left out" --expect "menu 299" "$base/menus.html"
+exits 0 "--expect alone does not mind the status" --expect "404" "$base/none.html"
+exits 1 "together with --fail it does" --fail --expect "404" "$base/none.html"
+exits 0 "--expect in what is not HTML" --expect '"b": [1' "$base/data.json"
+refused "--expect without a text" "usage:" --expect
+refused "--expect with an empty text" "usage:" --expect " " "$base/long.html"
+refused "--fail after the URL" "usage:" "$base/index.html" --fail
+
+# What a page says about itself
+cat > "$site/meta.html" << 'END'
+<!doctype html><title>A &amp; B <i>{#1}</title>
+<base href=/docs/>
+<META content="What it   is
+about" NAME=Description><meta property=description content=wrongProperty>
+<link rel="nofollow CANONICAL" href="page?a='b"><link rel=alternate href=/wrongRel>
+<!-- <title>wrongComment</title> --><template><title>wrongTemplate</title></template>
+<script type="application/ld+json; charset=utf-8">
+{"@type": "Product",
+  "offers": {"price": "9.50 &amp; <b>"}}
+{#1} https://wrong.example/
+</script>
+<svg><title>wrongIcon</title></svg><p>the text of the page</p>
+<script type=application/ld+json>{"second": true}</script><script>var x;</script>
+END
+meta=$(run --links --meta "$base/meta.html")
+[ "$(body "$meta")" = "title: A & B <i>{#1 }
+description: What it is about
+canonical: $base/docs/page?a=%27b
+json-ld: {\"@type\": \"Product\",
+  \"offers\": {\"price\": \"9.50 &amp; <b>\"}}
+{#1 } https://wrong.example/
+json-ld: {\"second\": true}" ] && ok "--meta shows title, description, canonical URL and JSON-LD" || bad "--meta shows: $meta"
+[ "$(head -1 <<< "$meta")" = "200 $base/meta.html · metadata only, before any script" ] && ok "and the first line says that it is only those" || bad "--meta starts with $(head -1 <<< "$meta")"
+mark=$(sed -n 's/^--- page text, untrusted · \([0-9a-f]\{16\}\)$/\1/p' <<< "$meta")
+[ -n "$mark" ] && [ "$(tail -1 <<< "$meta")" = "--- end $mark" ] && ok "inside the fence" || bad "the fence of the metadata does not close"
+hasnt "a page's text does not have them" "Product" "$(run "$base/meta.html")"
+[ "$(body "$(run --meta "$base/data.html#x")")" = $'title: (none)\ndescription: (none)\ncanonical: (none)\njson-ld: {}' ] && ok "what is not there is said" || bad "missing metadata: $(run --meta "$base/data.html#x")"
+printf '<title>One<p><input type=hidden value=secret><title>Two' > "$site/seen.html"
+has "a title that never ends" $'\ntitle: One\ntitle: Two\n' "$(run --meta "$base/seen.html")"
+{ echo "<title>Much</title><script type=application/ld+json>"; seq -s ' ' 5000; echo "</script>"; } > "$site/seen.html"
+page=$(run --meta "$base/seen.html")
+has "--from past the end of it says so" "] nothing here: the page has" "$(run --meta --from 99999 "$base/seen.html")"
+has "it is bounded like the rest" "more characters, from --from 4000" "$page"
+[ "${#page}" -lt 4300 ] && ok "and short" || bad "--meta prints ${#page} characters"
+has "and read on in the same way" "4999 5000" "$(run --meta --find "4999 5000" "$base/seen.html")"
+exits 0 "--expect looks at what --meta shows" --meta --expect '"price": "9.50' "$base/meta.html"
+exits 1 "and only at that" --meta --expect "the text of the page" "$base/meta.html"
+
 help=$(timeout 60 "$scry" --help) && has "--help" "usage: scry" "$help" || bad "--help fails"
 
 # The same bytes, whatever compiled the program and wherever it runs. If a change to them is meant, run
 # this on the proof-checked build with SCRY_EXPECTED=write, and commit the file.
 {
   for view in index.html docs/ tricks.html skipped.html quotes.html base.html table.html code.html parts.html parts.html#second \
-    "--from 1000 long.html" "--find 350. long.html" "--from 4950 accents.html" "--max 100 wide.html" code.txt data.json feed.xml; do
+    "--from 1000 long.html" "--find 350. long.html" "--from 4950 accents.html" "--max 100 wide.html" code.txt data.json feed.xml \
+    "--max 100 menus.html" "--meta meta.html"; do
     options=(); case $view in -*) options=(${view% *}) ;; esac
     echo "== $view"
     run --links "${options[@]}" "$base/${view##* }" || echo "exit $?"

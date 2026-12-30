@@ -121,6 +121,8 @@ has "links start from where scripts left the page" "{#1} http://127.0.0.1:8000/j
 has "a script cannot fake a link number" "{#1 } is not a link" "$page"
 hasnt "what they replaced is gone" "Please wait" "$page"
 has "without --js nothing changes" "app.html · js: not run" "$(run --allow-private $home/app.html)"
+has "--meta shows what scripts wrote" $'\ntitle: Shop\n' "$(js --meta $home/app.html)"
+has "and the first line says that they ran" "app.html · metadata only · js: run, 3 requests" "$(js --meta $home/app.html)"
 has "a page with no scripts" "/base.html · js: the page has none" "$(js http://127.0.0.1:8000/base.html)"
 [ "$(js http://127.0.0.1:8000/data.json | sed '2d;$d')" = "$(run --allow-private http://127.0.0.1:8000/data.json | sed '2d;$d')" ] &&
   ok "what is not HTML is shown as before" || bad "--js changes what is not HTML"

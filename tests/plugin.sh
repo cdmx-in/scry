@@ -60,7 +60,7 @@ start() {
   local command="${before:-}Set-Location '${folder:-.}'; & \"$work/plugin/bin/scry.ps1\"" argument
   for argument in "$@"; do
     case $argument in
-      --allow-private | --links | --from | --max | --find | --ca-file) command+=" $argument" ;;
+      --allow-private | --links | --meta | --from | --max | --find | --fail | --expect | --ca-file) command+=" $argument" ;;
       *) command+=" '${argument//\'/\'\'}'" ;;
     esac
   done
@@ -112,6 +112,12 @@ for shell in $shells; do
   done
   refused "an empty argument stays one" "usage: scry" --find '' "$page"
   has "text is UTF-8" "café あ in" "$(start --allow-private --find 'line 300.' "$page")"
+  # What a test script needs: the exit status, and words that arrive whole.
+  has "--expect that is met" "200 $page" "$(start --allow-private --fail --expect 'CAFé あ in /usr/bin, a \ b\ and "so" on' "$page")"
+  refused "--expect that is not" "scry: the page does not say what --expect asks for" --allow-private --expect '/usr/lib' "$page"
+  refused "--fail on a missing page" "scry: the status is 404" --allow-private --fail "$page.none"
+  has "and without it" "404 $page.none" "$(start --allow-private "$page.none")"
+  has "--meta" "title: (none)" "$(start --allow-private --meta "$page")"
   ca=$work/ca.pem; [ "$shell" != bash ] || ca=$(realpath "$ca")
   refused "a certificate file that is there" "the TLS exchange failed" --allow-private --ca-file "$ca" "https://127.0.0.1:$port/"
   refused "and one that is not" "cannot read the certificate file" --allow-private --ca-file "$work/none.pem" "https://127.0.0.1:$port/"

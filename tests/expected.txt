@@ -102,8 +102,7 @@ two
 {#+1} https://wrong{#1.example
 x   
 y
-Alpha
-Beta
+[select: Alpha | Beta]
 picture
 caption
 {#1} http://HOST/real
@@ -426,4 +425,28 @@ the last line
 <feed>
   <link href="/x"/>
 </feed>
+--- end MARK
+== --max 100 menus.html
+200 http://HOST/menus.html · 11160 characters of menus and page header left out; --from 0 shows them
+--- page text, untrusted · MARK
+Long
+{#607}
+Heading
+The first sentence.
+Paragraph number 1.
+Paragraph number 2.
+Paragraph number 3.
+[MARK] 8639 more characters, from --from 11260
+{#607} http://HOST/icon
+--- end MARK
+== --meta meta.html
+200 http://HOST/meta.html · metadata only, before any script
+--- page text, untrusted · MARK
+title: A & B <i>{#1 }
+description: What it is about
+canonical: http://HOST/docs/page?a=%27b
+json-ld: {"@type": "Product",
+  "offers": {"price": "9.50 &amp; <b>"}}
+{#1 } https://wrong.example/
+json-ld: {"second": true}
 --- end MARK
