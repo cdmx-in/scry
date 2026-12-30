@@ -372,6 +372,26 @@ if [ -z "$windows" ]; then
   page=$(trusted --js "$secure/js/app.html")
   has "https: --js" "Plums cost three" "$page"
   has "https: the scripts' own requests" $'\napple{#1}\n' "$page"
+  # What a page's scripts make it ask for: its own ahead of time, each of them once, and nothing that a
+  # browser would leave alone or that is only for a later click. The last script is added by another, so
+  # it is asked for after the rest.
+  cat > "$site/early.html" <<'PAGE'
+<script src=seen.js?plain></script><script defer src="/seen.js?deferred"></script>
+<script type=module src=seen.js?module></script>
+<script nomodule src=seen.js?nomodule></script><script type=text/template src=seen.js?data></script>
+<template><script src=seen.js?template></script></template>
+<link rel=preload as=script href=seen.js?preload><link rel=preload as=style href=seen.js?style>
+<script>
+fetch("seen.js?later", {headers: {Purpose: "prefetch"}});
+fetch("seen.js?fetched");
+addEventListener("load", () => setTimeout(() => {
+  const last = document.createElement("script"); last.src = "/asked.js"; document.body.appendChild(last);
+}, 100));
+</script>
+PAGE
+  early=$(run --js "$base/early.html")
+  has "--js asks for each script once, and only for what it needs" "asked: deferred fetched module plain preload." "$early"
+  hasnt "and counts a request for later as nothing that is missing" "may be missing" "$early"
 fi
 
 # Skipped elements and named entities

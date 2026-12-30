@@ -51,6 +51,9 @@ BAD = {
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
+    # The queries of the scripts "seen.js" that were asked for, until "/asked.js" tells them.
+    asked = []
+
     def log_message(self, *args):
         pass
 
@@ -66,6 +69,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.reply(302, {"Location": self.path.partition("?")[2]}, b"")
         elif self.path.startswith("/typed?"):
             self.reply(200, {"Content-Type": self.path.partition("?")[2]}, b"a <b>{#1}</b> {2}\n")
+        elif "/seen.js?" in self.path:
+            Handler.asked.append(self.path.partition("?")[2])
+            self.reply(200, {"Content-Type": "text/javascript"}, b"")
+        elif self.path == "/asked.js":
+            told = " ".join(sorted(Handler.asked)).encode()
+            Handler.asked.clear()
+            self.reply(200, {"Content-Type": "text/javascript"},
+                       b"document.body.insertAdjacentHTML('beforeend', '<p>asked: %s.</p>')" % told)
         elif self.path in BAD:
             self.reply(*BAD[self.path])
         elif self.path == "/host":

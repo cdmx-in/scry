@@ -7,7 +7,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use super::{
-    Home, MAX_REDIRECTS, Reply, TOTAL_SECS, Target, escape, exchange, header, is_refused, is_text, media_type, resolve, split_url,
+    Home, MAX_REDIRECTS, MAX_URL, Reply, TOTAL_SECS, Target, escape, exchange, header, is_refused, is_text, media_type, resolve, split_url,
     status_of, time_left,
 };
 
@@ -23,6 +23,11 @@ const MAX_FETCHED: usize = 32 << 20;
 /// The longest that scripts may take, and what is kept of the time for everything to print the page.
 const MOST_MILLIS: u64 = 20_000;
 const LAST_MILLIS: u64 = 2_000;
+
+/// The page's own scripts are asked for before the engine wants them, so that it does not wait for one
+/// after another: at most this many, this many at a time.
+const MOST_EARLY: usize = 40;
+const AT_ONCE: usize = 6;
 
 /// What the scripts made of the page.
 pub struct Outcome {
@@ -140,19 +145,48 @@ fn get(start: &str, page: &Target, home: &Option<Home>, ca_file: &str, started: 
     Err(Failure::Here)
 }
 
+type Early = (String, mpsc::Receiver<Result<Answer, Failure>>);
+
+/// Asks for the scripts at `urls`, each through `get` as if the engine had asked for it, and gives where
+/// each answer will arrive.
+fn ask_early(urls: &[String], page_url: &str, home: &Option<Home>, ca_file: &str, started: Instant) -> Vec<Early> {
+    let mut waiting: Vec<Early> = Vec::new();
+    let mut jobs: Vec<Vec<(String, mpsc::Sender<Result<Answer, Failure>>)>> = (0..AT_ONCE).map(|_| Vec::new()).collect();
+    for url in urls {
+        let web = url.starts_with("https://") || url.starts_with("http://");
+        if waiting.len() == MOST_EARLY || !web || url.len() > MAX_URL || waiting.iter().any(|(other, _)| other == url) {
+            continue;
+        }
+        let (send, receive) = mpsc::channel();
+        jobs[waiting.len() % AT_ONCE].push((url.clone(), send));
+        waiting.push((url.clone(), receive));
+    }
+    for job in jobs.into_iter().filter(|job| !job.is_empty()) {
+        let (page_url, home, ca_file) = (page_url.to_string(), home.clone(), ca_file.to_string());
+        std::thread::spawn(move || {
+            let Ok(page) = split_url(&page_url) else { return };
+            for (url, send) in job {
+                let _ = send.send(get(&url, &page, &home, &ca_file, started));
+            }
+        });
+    }
+    waiting
+}
+
 /// "1 thing" or "2 things".
 fn count(number: u32, one: &str, more: &str) -> String {
     format!("{number} {}", if number == 1 { one } else { more })
 }
 
 /// Runs the scripts of the page at `url`, whose text is `html`.
-pub fn run(url: &str, html: &str, home: &Option<Home>, ca_file: &str, started: Instant) -> Result<Outcome, String> {
+pub fn run(url: &str, html: &str, scripts: &[String], home: &Option<Home>, ca_file: &str, started: Instant) -> Result<Outcome, String> {
     let page = split_url(url)?;
     let left = Duration::from_secs(TOTAL_SECS).saturating_sub(started.elapsed()).as_millis() as u64;
     let left = left.saturating_sub(LAST_MILLIS).min(MOST_MILLIS);
     // The scripts wait for each reply, so none may take longer than they have: what they had made of the
     // page by then would be lost. So this is the start that leaves only their time.
     let started = (Instant::now() + Duration::from_millis(left)).checked_sub(Duration::from_secs(TOTAL_SECS)).unwrap_or(started);
+    let mut early: Vec<Early> = Vec::new();
     let mut js = engine::start(url, html, left);
     let mut requests = 0;
     let mut failed = 0;
@@ -160,6 +194,11 @@ pub fn run(url: &str, html: &str, home: &Option<Home>, ca_file: &str, started: I
     let mut fetched = 0;
     loop {
         let step = engine::next(&mut js);
+        // The engine is jailed, so the page's scripts will run.
+        if step == 4 {
+            early = ask_early(scripts, url, home, ca_file, started);
+            continue;
+        }
         if step != 1 && step != 2 {
             if step == 3 {
                 break;
@@ -173,7 +212,11 @@ pub fn run(url: &str, html: &str, home: &Option<Home>, ca_file: &str, started: I
         } else {
             requests += 1;
             if requests <= MAX_REQUESTS && fetched < MAX_FETCHED {
-                answer = get(&wanted, &page, home, ca_file, started);
+                answer = match early.iter().position(|(url, _)| *url == wanted) {
+                    // It ends in time, as `get` does.
+                    Some(at) => early.remove(at).1.recv().unwrap_or(Err(Failure::Here)),
+                    None => get(&wanted, &page, home, ca_file, started),
+                };
             }
             // What a browser would lack too is not missing from the page.
             failed += match &answer {
