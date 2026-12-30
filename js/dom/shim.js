@@ -1,6 +1,6 @@
 // The parts of a browser that page scripts expect, around linkedom's DOM. The engine gives this only
-// __host: url(input, base), fetch(method, url), random(n), now(), log(text), error(text). There is
-// nothing else to reach: no socket, no file, no process.
+// __host: url(input, base), fetch(method, url), soon(url), random(n), now(), log(text), error(text).
+// There is nothing else to reach: no socket, no file, no process.
 //
 // A page's scripts share this world and can change all of it. So nothing here is a check: Scry, which
 // they cannot reach, decides what is fetched, and takes what comes out as the page's own words.
@@ -347,6 +347,13 @@ define('MessageChannel', class MessageChannel {
 
 // ---- the page --------------------------------------------------------------------------------------
 let pageURL, document, currentScript = null, writeAfter = null;
+// Whether there ever was a <base>, which most pages have not. Looking for one takes a walk through the whole
+// page, and scripts want to know at every address that they read. The parser makes elements here too.
+let based = false;
+for (let kind = Object.getPrototypeOf(linkedom.parseHTML('').document); kind; kind = Object.getPrototypeOf(kind)) {
+  const make = Object.getOwnPropertyDescriptor(kind, 'createElement');
+  if (make) Object.defineProperty(kind, 'createElement', { ...make, value(name, options) { based ||= /^base$/i.test(name); return make.value.call(this, name, options); } });
+}
 const shadows = new Map(); // each shadow tree, by the element it belongs to
 const made = []; // script and link elements that page code created, which load once they are in the page
 
@@ -421,7 +428,7 @@ g.__load = (url, html) => {
   };
   Object.defineProperty(g, 'location', { configurable: true, get: () => location, set: (v) => go(v) });
   Object.defineProperty(document, 'location', { configurable: true, get: () => location, set: (v) => go(v) });
-  for (const [name, value] of Object.entries({ URL: () => pageURL.href, documentURI: () => pageURL.href, baseURI: () => { const b = document.querySelector('base[href]'); return b ? new URL(b.getAttribute('href'), pageURL.href).href : pageURL.href; }, referrer: () => '', domain: () => pageURL.hostname, visibilityState: () => 'visible', hidden: () => false, currentScript: () => currentScript, characterSet: () => 'UTF-8', compatMode: () => 'CSS1Compat', activeElement: () => document.body, scrollingElement: () => document.documentElement })) {
+  for (const [name, value] of Object.entries({ URL: () => pageURL.href, documentURI: () => pageURL.href, baseURI: () => { const b = based && document.querySelector('base[href]'); return b ? new URL(b.getAttribute('href'), pageURL.href).href : pageURL.href; }, referrer: () => '', domain: () => pageURL.hostname, visibilityState: () => 'visible', hidden: () => false, currentScript: () => currentScript, characterSet: () => 'UTF-8', compatMode: () => 'CSS1Compat', activeElement: () => document.body, scrollingElement: () => document.documentElement })) {
     Object.defineProperty(document, name, { configurable: true, get: value });
   }
   let readyState = 'loading';
@@ -587,12 +594,16 @@ function adopt() {
     made.splice(i--, 1);
     const fire = (type) => { const e = new g.Event(type); guarded(`${type} of ${address}`, () => { const own = el[`on${type}`]; if (own) own.call(el, e); el.dispatchEvent(e); }); };
     if (link) { tasks.push(() => fire('load')); continue; }
+    // It is fetched when its turn comes. Hearing of it now, Scry can have it by then.
+    if (runs(el)) try { host.soon(new URL(address, document.baseURI).href); } catch {}
     network.push(() => run(el, address, fire));
   }
 }
+const typeOf = (el) => (el.getAttribute('type') || el.type || '').toLowerCase();
+const runs = (el) => /^(module)?$|javascript|ecmascript/.test(typeOf(el));
 function run(el, address = el.getAttribute('src'), fire = () => {}) {
-  const type = (el.getAttribute('type') || el.type || '').toLowerCase();
-  if (type && type !== 'module' && !/javascript|ecmascript/.test(type)) return;
+  if (!runs(el)) return;
+  const type = typeOf(el);
   const url = address ? new URL(address, document.baseURI).href : `${pageURL.href}#dynamic`;
   runningScripts.push([type === 'module', url, address ? null : el.textContent, el, (ok) => { if (address) fire(ok ? 'load' : 'error'); }]);
 }

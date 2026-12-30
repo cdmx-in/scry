@@ -8,7 +8,7 @@
 
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::TcpStream;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use rustls::crypto::ring::kx_group;
@@ -121,6 +121,21 @@ fn pem_text(path: &str) -> std::io::Result<Vec<u8>> {
     Ok(bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes).to_vec())
 }
 
+/// The settings that `config` made last, and for which `ca_file`. Reading the lists of roots takes longer
+/// than the rest of a connection, and a page may take many. Connections that share their settings also
+/// share sessions, which rustls keeps for each server name: a later one to the same name takes up the
+/// session of one whose certificate was checked.
+fn shared_config(ca_file: &str) -> Result<Arc<ClientConfig>, &'static str> {
+    static LAST: Mutex<Option<(String, Arc<ClientConfig>)>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((_, config)) = last.as_ref().filter(|(file, _)| file == ca_file) {
+        return Ok(config.clone());
+    }
+    let config = Arc::new(config(ca_file)?);
+    *last = Some((ca_file.to_string(), config.clone()));
+    Ok(config)
+}
+
 // ponytail: ring, which lacks post-quantum key exchange. aws-lc-rs has it but takes more to build.
 #[allow(deprecated)]
 fn config(ca_file: &str) -> Result<ClientConfig, &'static str> {
@@ -155,7 +170,7 @@ fn handshake(mut socket: TcpStream, host: &str, ca_file: &str, until: Instant) -
     // Without this the request waits for the server to acknowledge the end of the handshake.
     let _ = socket.set_nodelay(true);
     let name = ServerName::try_from(host.to_string()).map_err(|_| "the host name is not valid for TLS")?;
-    let mut conn = ClientConnection::new(Arc::new(config(ca_file)?), name).map_err(|_| FAILED)?;
+    let mut conn = ClientConnection::new(shared_config(ca_file)?, name).map_err(|_| FAILED)?;
     while conn.is_handshaking() {
         flush(&mut conn, &mut socket, until).map_err(|e| describe(&e))?;
         if conn.is_handshaking() && fill(&mut conn, &mut socket, until).map_err(|e| describe(&e))? == 0 {
@@ -232,6 +247,12 @@ pub fn receive(tls: &mut Tls, into: &mut [u8], millis: u64) -> i64 {
             }
         }
     }
+}
+
+/// Whether nothing is left of what the server sent, and it has not said that this was the end. What
+/// still waits in the socket is for the caller to look for.
+pub fn is_read(tls: &Tls) -> bool {
+    tls.open.as_ref().is_some_and(|(conn, _)| conn.wants_read())
 }
 
 /// Fills `bytes` from the system's random source.

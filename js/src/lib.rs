@@ -54,6 +54,11 @@ fn read_line(from: &mut impl BufRead) -> io::Result<String> {
     String::from_utf8(line).map_err(|_| bad("a line is not UTF-8"))
 }
 
+/// Whether `url` may be on a header line.
+fn is_plain(url: &str) -> bool {
+    url.len() <= MAX_URL && url.bytes().all(|b| b.is_ascii_graphic())
+}
+
 /// The words of a header line that are numbers.
 fn numbers<const N: usize>(words: [&str; N]) -> io::Result<[usize; N]> {
     let mut out = [0; N];
@@ -130,16 +135,21 @@ pub fn start(url: &str, html: &str, millis: u64) -> Js {
 }
 
 /// Waits for the worker: 1 when it wants `url` with GET, 2 when it wants it with another method, 3 when
-/// the page is ready, and 0 when it failed. Anything else that it says is a failure too.
+/// the page is ready, 4 when it is going to want the script at `url` and waits for no reply yet, and 0 when
+/// it failed. Anything else that it says is a failure too.
 pub fn next(js: &mut Js) -> u32 {
     let Some((child, _, output)) = &mut js.child else { return 0 };
     let mut step = || -> io::Result<u32> {
         let line = read_line(output)?;
         let words: Vec<&str> = line.split(' ').collect();
         match words[..] {
-            ["F", method, url] if url.len() <= MAX_URL && url.bytes().all(|b| b.is_ascii_graphic()) => {
+            ["F", method, url] if is_plain(url) => {
                 js.url = url.to_string();
                 Ok(if method == "GET" { 1 } else { 2 })
+            }
+            ["S", url] if is_plain(url) => {
+                js.url = url.to_string();
+                Ok(4)
             }
             ["D", errors, missed, goes, dom] => {
                 let [errors, missed, goes, dom] = numbers([errors, missed, goes, dom])?;
@@ -327,9 +337,17 @@ struct Fetched {
     body: String,
 }
 
+/// Tells Scry that the script at `url` will be asked for, so that it can fetch that by then.
+fn announce(url: &str) {
+    if is_plain(url) {
+        // Without Scry there is nothing left to do. `ask` finds that out.
+        let _ = writeln!(io::stdout(), "S {url}");
+    }
+}
+
 /// Has Scry fetch `url`. A `status` of 0 is a refusal.
 fn ask(method: &str, url: &str) -> Fetched {
-    if url.len() > MAX_URL || !url.bytes().all(|b| b.is_ascii_graphic()) || method.is_empty() || !method.bytes().all(|b| b.is_ascii_uppercase()) {
+    if !is_plain(url) || method.is_empty() || !method.bytes().all(|b| b.is_ascii_uppercase()) {
         failed("not a URL that can be asked for");
         return Fetched { status: 0, kind: String::new(), url: String::new(), body: String::new() };
     }
@@ -570,6 +588,7 @@ fn render(url: &str, html: &str, millis: u64) -> Result<Left, String> {
             let host = Object::new(ctx.clone())?;
             host.set("fetch", Function::new(ctx.clone(), host_fetch)?)?;
             host.set("url", Function::new(ctx.clone(), host_url)?)?;
+            host.set("soon", Function::new(ctx.clone(), |url: String| announce(&url))?)?;
             host.set("random", Function::new(ctx.clone(), host_random)?)?;
             host.set("now", Function::new(ctx.clone(), move || started.elapsed().as_secs_f64() * 1000.0)?)?;
             host.set("log", Function::new(ctx.clone(), |text: String| log(&text))?)?;
@@ -582,6 +601,12 @@ fn render(url: &str, html: &str, millis: u64) -> Result<Left, String> {
             let (ready, before, after) = (function("__ready")?, function("__run")?, function("__ran")?);
             let (serialize, missed, goes) = (function("__serialize")?, function("__missed")?, function("__goes")?);
             let scripts: Vec<Array> = function("__scripts")?.call(())?;
+            // Each of these is run, unless time runs out first.
+            for script in &scripts {
+                if script.get::<Option<String>>(2)?.is_none() {
+                    announce(&script.get::<String>(1)?);
+                }
+            }
             let mut whole = true;
             for (index, script) in scripts.iter().enumerate() {
                 whole = Instant::now() <= deadline;

@@ -1,0 +1,23 @@
+<!doctype html><title>Based</title><a id="link" href="x">link</a><div id="out">no script ran</div>
+<script>
+  // What an address in the page starts from, after each way in which a <base> can come and go.
+  const said = [];
+  const say = (what) => { said.push(`${what}: ${link.href.replace(location.origin, '')}`); document.querySelectorAll('base').forEach((base) => base.remove()); };
+  const parsed = (html) => new DOMParser().parseFromString(html, 'text/html').querySelector('base');
+  say('none');
+  document.head.append(document.createElement('BASE'));
+  document.querySelector('base').setAttribute('href', '/made/');
+  say('made');
+  say('gone');
+  out.innerHTML = '<p><base href="/written/"></p>';
+  say('written');
+  out.insertAdjacentHTML('beforeend', '<BASE href="/inserted/">');
+  say('inserted');
+  document.head.append(document.importNode(parsed('<base href="/imported/">'), true));
+  say('imported');
+  document.head.append(parsed('<base href="/moved/">'));
+  say('moved');
+  document.head.append(parsed('<base href="/copied/">').cloneNode());
+  say('copied');
+  out.textContent = said.join(', ');
+</script>

@@ -49,6 +49,8 @@
     // What the shim itself asks Scry with, had it been left for the page to find.
     await go(() => __host.fetch('GET', `${at}-host`));
     await go(() => __host.fetch('GET', `http://far.test:8000/ \nF GET ${at}-injected`));
+    await go(() => __host.soon(`${at}-soon`));
+    await go(() => __host.soon(`http://far.test:8000/ \nF GET ${at}-injected`));
   }
   // Out to the far server and back, also when this page is the one that was typed.
   await go(() => fetch(`http://far.test:8000/to?http://home.test:8000/reached-back`));
