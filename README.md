@@ -165,6 +165,29 @@ Method and results: [bench/README.md](bench/README.md).
 
 One Scry call is shorter only because it stops at 4,000 characters unless asked for more: its text is not tighter than Obscura's. One machine, five runs per real page, so read the small differences as noise. All this was measured without `--js`, which is newer: it makes the Linux program 5.8 MB, and with it a small page takes about 40 ms and 15 MiB.
 
+### With `--js`, and against agent-browser
+
+Public pages, median time to print the page's text. agent-browser is shown with a new browser / one that was already running.
+
+| Page | Scry 0.3.2 | Scry `--js` | Obscura 0.2.9 | agent-browser 0.27.0 |
+|---|---|---|---|---|
+| example.com | **86 ms** | 234 ms | 201 ms | 1,888 / 318 ms |
+| Python docs, `json` | **124 ms** | 1,554 ms | 867 ms | 2,807 / 792 ms |
+| Wikipedia, "Web browser" | **512 ms** | 5,786 ms | 1,847 ms | 4,006 / 587 ms |
+| Hacker News | 1,286 ms | 2,514 ms | 1,771 ms | 3,395 / **608 ms** |
+| quotes.toscrape.com/js | cannot read it | 2,792 ms | 2,662 ms | 5,455 / **1,270 ms** |
+| react.dev/learn | **177 ms** | 11,960 ms | 3,944 ms | 2,938 / 726 ms |
+| A GitHub repository | 1,218 ms | 19,833 ms | 4,233 ms | 3,365 / **912 ms** |
+| MDN, Fetch API | 502 ms | 2,861 ms | 2,962 ms | 1,982 / **395 ms** |
+| npm package page | **138 ms** | 2,853 ms | text left out the content | met a bot check |
+| Memory, these pages | **4 to 6 MiB** | 11 to 46 MiB | 29 to 136 MiB | 309 to 432 MiB |
+
+- Without `--js`, Scry was faster than Obscura, which runs the scripts, on every page that it could read. A warm agent-browser was faster on three.
+- With `--js`, Obscura was faster on every page but MDN, about 3 to 5 times on Wikipedia, react.dev and GitHub.
+- Scry cannot click, fill in forms, log in or keep cookies. The other two can.
+
+Measured on 2026-12-30: Obscura with `fetch --dump text`, agent-browser with Chrome 159 and `open` then `get text body`. x86_64 Linux with 12 CPUs, not reserved for this, on a network that inspects HTTPS; 3 runs a page. Scry and Obscura ran in one container, a new process a call, timed by the wall clock, with peak memory from GNU `time`. agent-browser ran on the host, so compare its times only roughly; its memory is the proportional set size of its whole process tree after the load. A Scry call prints the first 4,000 characters, the others the whole page. The script that made these figures is not in this repository.
+
 ## 🛡️ Safety
 
 - **Proof check, with a condition, on Linux and WSL 2 only.** The [native Windows program](#-on-windows) has none. The Rattle build passes its memory-safety proof check, but the verdict is conditional: it takes on trust the TLS crate (rustls with ring), the script engine crate, and the calls into both. The second is [`js/`](js/src/lib.rs): QuickJS-ng, which is written in C, its Rust bindings, the `url` crate, and also the code that jails the engine. It does not show that Scry does the right thing, or that it never stops with a panic.
