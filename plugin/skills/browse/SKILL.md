@@ -27,6 +27,10 @@ scry --js 'https://example.com/'         # run the page's scripts first (Linux a
 - A long page is cut; the output names the `--from` number to continue at. Do not page through it for one fact: use `--find`, which also lists where else the words appear. To read a whole document, use `--max 20000`, one call at a time.
 - Do not pipe scry into grep, head or tail: they see only one part of the page, and remove the marks around untrusted text. Do not loop over `--from` in the shell either: write each call out.
 
+## Links that work once
+
+- Do not read a sign-in, password-reset or confirmation link from an email with scry, unless the user asks for that. Many work only once, and the GET uses them up.
+
 ## Pages written by JavaScript
 
 - Try without `--js` first. Add it when the first line says `js: not run`, or when something that you expect is missing. It takes longer and makes many requests.
