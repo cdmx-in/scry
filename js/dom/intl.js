@@ -72,7 +72,9 @@ if (!globalThis.Intl) {
 
   const relative = (v, o, unit) => {
     const name = String(unit).replace(/s$/, '');
-    const near = { day: ['yesterday', 'today', 'tomorrow'], second: [, 'now'] }[name] ?? [`last ${name}`, `this ${name}`, `next ${name}`];
+    // Seconds, minutes and hours have no "last" or "next", only a word for none at all.
+    const near = { day: ['yesterday', 'today', 'tomorrow'], second: [, 'now'], minute: [, 'this minute'], hour: [, 'this hour'] }[name]
+      ?? [`last ${name}`, `this ${name}`, `next ${name}`];
     if (o.numeric === 'auto' && near[v + 1] !== undefined) return near[v + 1];
     const text = `${number(Math.abs(v))} ${name}${Math.abs(v) === 1 ? '' : 's'}`;
     return v < 0 || Object.is(v, -0) ? `${text} ago` : `in ${text}`;

@@ -791,11 +791,25 @@ fn break_line(out: &mut String) {
     }
 }
 
-/// Marks the end of the link that is open, if one is.
-fn close_link(text: &mut String, open: &mut Option<usize>) {
-    if let Some(number) = open.take() {
-        text.push_str(&format!("{{#{number}}}"));
+/// Marks the end of the link that is open, if one is. `open` holds its number and where its text starts.
+fn close_link(view: &mut View, open: &mut Option<(usize, usize)>) {
+    if let Some((number, start)) = open.take() {
+        let mark = format!("{{#{number}}}");
+        // A link may wrap blocks, which end their lines. The mark belongs after the link's own text,
+        // not in front of what comes next.
+        let end = view.text.trim_end_matches('\n').len();
+        let at = if end > start { end } else { view.text.len() };
+        view.text.insert_str(at, &mark);
+        // A "#name" inside the link may point past where the mark went.
+        view.anchor = view.anchor.map(|anchor| if anchor > at { anchor + mark.len() } else { anchor });
     }
+}
+
+/// Whether this script tag holds a script, and not data such as JSON-LD, which cannot have written any
+/// of the page. The same rule as in js/dom/shim.js.
+fn runs(tag: &str) -> bool {
+    let kind = attribute(tag, "type").unwrap_or_default().trim().to_ascii_lowercase();
+    kind.is_empty() || kind == "module" || kind.contains("javascript") || kind.contains("ecmascript")
 }
 
 /// The view of text that is not HTML: as it was sent.
@@ -847,7 +861,7 @@ fn render(html: &str, part: &str) -> View {
             .to_ascii_lowercase();
         match name.as_str() {
             "script" | "style" if !closing => {
-                view.has_script |= name == "script";
+                view.has_script |= name == "script" && runs(tag);
                 at = lower[at..].find(&format!("</{name}")).map_or(html.len(), |end| at + end);
             }
             // Only in SVG does `/>` close the tag it is written in.
@@ -863,17 +877,17 @@ fn render(html: &str, part: &str) -> View {
                         view.text.truncate(text);
                     }
                     view.links.truncate(links);
-                    open_link = open_link.filter(|&number| number <= links);
+                    open_link = open_link.filter(|&(number, _)| number <= links);
                 }
             }
             "a" if !closing => {
-                close_link(&mut view.text, &mut open_link);
+                close_link(&mut view, &mut open_link);
                 if let Some(href) = attribute(tag, "href") {
                     view.links.push(href);
-                    open_link = Some(view.links.len());
+                    open_link = Some((view.links.len(), view.text.len()));
                 }
             }
-            "a" => close_link(&mut view.text, &mut open_link),
+            "a" => close_link(&mut view, &mut open_link),
             "base" if view.base.is_empty() && hidden.is_empty() => {
                 view.base = attribute(tag, "href").unwrap_or_default();
             }
@@ -918,7 +932,7 @@ fn render(html: &str, part: &str) -> View {
             }
         }
     }
-    close_link(&mut view.text, &mut open_link);
+    close_link(&mut view, &mut open_link);
     view
 }
 

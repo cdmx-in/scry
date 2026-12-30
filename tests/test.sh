@@ -113,6 +113,12 @@ hasnt "style body is dropped" "color:" "$page"
 hasnt "comments are dropped" "hidden comment" "$page"
 has "a page cannot fake a link number" "Press {#7 } now, not {7}" "$page"
 has "a bare < stays text" "2 < 3 and 4 > 1" "$page"
+printf '<a href=/a><h2>First</h2><p>about first</p></a><a href=/b><h2>Second</h2></a><p>after</p>' > "$site/blocks.html"
+has "a link around blocks is marked at the end of its own text" $'about first{#1}\nSecond{#2}\nafter' "$(run "$base/blocks.html")"
+printf '<script type="application/ld+json">{}</script><p>short</p>' > "$site/data.html"
+hasnt "data in a script element is not a script" "js: not run" "$(run "$base/data.html")"
+printf '<script type="module">x</script><p>short</p>' > "$site/module.html"
+has "a module is a script" "js: not run" "$(run "$base/module.html")"
 mark=$(sed -n 's/^--- page text, untrusted · \([0-9a-f]\{16\}\)$/\1/p' <<< "$page")
 [ -n "$mark" ] && [ "$(tail -1 <<< "$page")" = "--- end $mark" ] && ok "the text is fenced" || bad "the fence does not close"
 
