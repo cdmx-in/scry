@@ -1,12 +1,15 @@
 //! Scry: fetch one page over HTTP or HTTPS and print its text, with links numbered.
 //!
-//! `scry [--js] [--allow-private] [--links] [--from N] [--max N] [--find TEXT] [--ca-file PEM] URL`
+//! `scry [--js] [--allow-private] [--links] [--meta] [--from N] [--max N] [--find TEXT] [--fail] [--expect TEXT] [--ca-file PEM] URL`
 //!
-//! Not here yet: gzip, cookies, forms, clicking, and a real HTML parser.
+//! Not here yet: gzip, cookies, filling in forms, clicking, and a real HTML parser.
 
 mod conn;
+mod entities;
+mod forms;
 #[cfg(target_os = "linux")]
 mod js;
+mod seams;
 
 use std::env::VarError;
 use std::io::{self, Write};
@@ -34,6 +37,10 @@ const MAX_LINK_LIST: usize = 4000;
 const MAX_PLACES: usize = 5;
 /// A page with scripts and fewer characters than this is most likely written by them.
 const LITTLE_TEXT: usize = 300;
+/// A list in a page's header with more links than this is a menu.
+const MENU_LINKS: usize = 10;
+/// How many <nav>, <header> and lists in it may be open. What is deeper is no menu.
+const MAX_OPEN: usize = 64;
 const MAX_URL: usize = 2048;
 /// How much of a server's own words an error message repeats.
 const MAX_QUOTE: usize = 200;
@@ -85,6 +92,44 @@ struct View {
     base: String,
     /// Where in `text` the part starts that the URL names after its "#".
     anchor: Option<usize>,
+    /// Which parts of `text` are menus, or stand before the main part. Each starts and ends with a line.
+    menus: Vec<(usize, usize)>,
+    /// What the page says about itself, as `metadata` names it.
+    meta: Vec<(&'static str, String)>,
+}
+
+impl View {
+    fn new() -> Self {
+        let (text, base) = (String::new(), String::new());
+        View { text, links: Vec::new(), has_script: false, base, anchor: None, menus: Vec::new(), meta: Vec::new() }
+    }
+
+    /// Counts the text from `start` on as a menu.
+    fn leave_out(&mut self, start: usize) {
+        while self.menus.last().is_some_and(|&(inner, _)| inner >= start) {
+            self.menus.pop();
+        }
+        if start < self.text.len() {
+            self.menus.push((start, self.text.len()));
+        }
+    }
+}
+
+/// What is open in the page while `render` reads it.
+struct Open {
+    /// The number of the link, and where its text starts.
+    link: Option<(usize, usize)>,
+    /// For each <svg> and <template>, how much text and how many links came before it, and the style
+    /// there. What is inside is taken back when it closes, so one that never closes hides nothing.
+    hidden: Vec<(usize, usize, Style)>,
+    /// Where the text of the table cell starts.
+    cell: Option<usize>,
+    /// Each <nav>, <header> and list in one: where it starts, and how many links came before it.
+    blocks: Vec<(String, usize, usize)>,
+    select: Option<forms::Select>,
+    seams: seams::Seams,
+    /// Where the text after the first title starts.
+    after_title: Option<usize>,
 }
 
 /// How the white space of a page counts: collapsed, kept as in `<pre>`, or kept in text that is not
@@ -642,48 +687,24 @@ fn is_html(kind: &str) -> bool {
     kind.ends_with("/html") || kind.ends_with("xhtml+xml")
 }
 
-fn entity(name: &str) -> Option<char> {
-    match name {
-        "amp" => Some('&'),
-        "lt" => Some('<'),
-        "gt" => Some('>'),
-        "quot" => Some('"'),
-        "apos" => Some('\''),
-        "nbsp" => Some(' '),
-        "mdash" => Some('—'),
-        "ndash" => Some('–'),
-        "hellip" => Some('…'),
-        "lsquo" => Some('‘'),
-        "rsquo" => Some('’'),
-        "ldquo" => Some('“'),
-        "rdquo" => Some('”'),
-        "laquo" => Some('«'),
-        "raquo" => Some('»'),
-        "middot" => Some('·'),
-        "bull" => Some('•'),
-        "larr" => Some('←'),
-        "rarr" => Some('→'),
-        "times" => Some('×'),
-        "copy" => Some('©'),
-        "reg" => Some('®'),
-        "trade" => Some('™'),
-        "para" => Some('¶'),
-        "sect" => Some('§'),
-        "le" => Some('≤'),
-        "ge" => Some('≥'),
-        "plusmn" => Some('±'),
-        "uarr" => Some('↑'),
-        "check" => Some('✓'),
-        "bsol" => Some('\\'),
-        "vert" => Some('|'),
-        _ => {
-            let number = name.strip_prefix('#')?;
-            let code = match number.strip_prefix('x').or_else(|| number.strip_prefix('X')) {
-                Some(hex) => u32::from_str_radix(hex, 16),
-                None => number.parse::<u32>(),
-            };
-            char::from_u32(code.ok()?)
-        }
+/// The text that starts with "&", as the character it stands for, if it does, and the rest.
+fn entity(text: &str) -> Option<(String, &str)> {
+    let rest = &text[1..];
+    if let Some(number) = rest.strip_prefix('#') {
+        let end = number.bytes().take(12).position(|b| b == b';')?;
+        let (number, after) = (&number[..end], &number[end + 1..]);
+        let code = match number.strip_prefix(['x', 'X']) {
+            Some(hex) => u32::from_str_radix(hex, 16),
+            None => number.parse::<u32>(),
+        };
+        return Some((entities::numbered(code.ok()?)?.to_string(), after));
+    }
+    let (name, after) = rest.split_at(rest.find(|c: char| !c.is_ascii_alphanumeric()).unwrap_or(rest.len()));
+    match after.strip_prefix(';') {
+        Some(after) => Some((entities::named(name, true)?, after)),
+        // In a link such as "?a=1&copy=2" it is no entity.
+        None if after.starts_with('=') => None,
+        None => Some((entities::named(name, false)?, after)),
     }
 }
 
@@ -693,16 +714,12 @@ fn decode(text: &str) -> String {
     while let Some(at) = rest.find('&') {
         out.push_str(&rest[..at]);
         rest = &rest[at..];
-        let semicolon = rest.char_indices().take(12).find(|&(_, c)| c == ';');
-        match semicolon.and_then(|(end, _)| Some((entity(&rest[1..end])?, end))) {
-            Some((c, end)) => {
-                out.push(c);
-                rest = &rest[end + 1..];
-            }
-            None => {
-                out.push('&');
-                rest = &rest[1..];
-            }
+        if let Some((decoded, after)) = entity(rest) {
+            out.push_str(&decoded);
+            rest = after;
+        } else {
+            out.push('&');
+            rest = &rest[1..];
         }
     }
     out.push_str(rest);
@@ -791,18 +808,70 @@ fn break_line(out: &mut String) {
     }
 }
 
-/// Marks the end of the link that is open, if one is. `open` holds its number and where its text starts.
-fn close_link(view: &mut View, open: &mut Option<(usize, usize)>) {
-    if let Some((number, start)) = open.take() {
+/// Puts `mark` into the text at `at`, and moves the places that are further on. What starts at this very
+/// place starts with the mark, and what ends there ends before it. The places in `hidden` are for the
+/// caller, who knows on which side of them the mark belongs.
+fn insert(view: &mut View, open: &mut Open, at: usize, mark: &str) {
+    view.text.insert_str(at, mark);
+    let shift = |place: &mut usize| {
+        if *place > at {
+            *place += mark.len();
+        }
+    };
+    if let Some(anchor) = &mut view.anchor {
+        shift(anchor);
+    }
+    // They are in order, so only the last few can be further on.
+    for (start, end) in view.menus.iter_mut().rev().take_while(|(_, end)| *end > at) {
+        shift(start);
+        shift(end);
+    }
+    for (_, start, _) in &mut open.blocks {
+        shift(start);
+    }
+    if let Some((_, start)) = &mut open.link {
+        shift(start);
+    }
+    if let Some(start) = &mut open.cell {
+        shift(start);
+    }
+    if let Some(start) = &mut open.after_title {
+        shift(start);
+    }
+}
+
+/// Marks the end of the link that is open, if one is.
+fn close_link(view: &mut View, open: &mut Open) {
+    if let Some((number, start)) = open.link.take() {
         let mark = format!("{{#{number}}}");
+        // What is in a hidden part goes when that ends, so the mark of a link from before it belongs
+        // before it.
+        let inside = open.hidden.partition_point(|&(_, links, _)| links < number);
+        let limit = open.hidden.get(inside).map_or(view.text.len(), |hidden| hidden.0);
         // A link may wrap blocks, which end their lines. The mark belongs after the link's own text,
         // not in front of what comes next.
-        let end = view.text.trim_end_matches('\n').len();
-        let at = if end > start { end } else { view.text.len() };
-        view.text.insert_str(at, &mark);
-        // A "#name" inside the link may point past where the mark went.
-        view.anchor = view.anchor.map(|anchor| if anchor > at { anchor + mark.len() } else { anchor });
+        let end = view.text[..limit].trim_end_matches('\n').len();
+        let at = if end > start { end } else { limit };
+        insert(view, open, at, &mark);
+        for hidden in &mut open.hidden[inside..] {
+            hidden.0 += mark.len();
+        }
     }
+}
+
+/// Adds a piece of the page's text, as it is in the HTML.
+fn add_text(view: &mut View, open: &mut Open, html: &str, style: Style) {
+    let decoded = decode(html);
+    let mut text = decoded.as_str();
+    if style == Style::Flow && open.hidden.is_empty() && !text.is_empty() {
+        for at in open.seams.text(&view.text, text).into_iter().rev() {
+            insert(view, open, at, " ");
+        }
+        if let Some(select) = &mut open.select {
+            text = select.text(text, &mut view.text);
+        }
+    }
+    push_text(&mut view.text, text, style);
 }
 
 /// Whether this script tag holds a script, and not data such as JSON-LD, which cannot have written any
@@ -814,32 +883,33 @@ fn runs(tag: &str) -> bool {
 
 /// The view of text that is not HTML: as it was sent.
 fn plain(body: &str) -> View {
-    let mut view = View { text: String::new(), links: Vec::new(), has_script: false, base: String::new(), anchor: None };
+    let mut view = View::new();
     push_text(&mut view.text, body, Style::Plain);
     view
 }
 
 /// `part` is what the URL has after its "#", as `--links` prints it.
 fn render(html: &str, part: &str) -> View {
-    let mut view = View { text: String::new(), links: Vec::new(), has_script: false, base: String::new(), anchor: None };
+    let mut view = View::new();
     let lower = html.to_ascii_lowercase();
-    let mut open_link = None;
-    // For each <svg> and <template> that is open, how much text and how many links came before it, and
-    // the style there. What is inside is taken back when it closes, so one that never closes hides
-    // nothing.
-    let mut hidden = Vec::new();
+    let mut open = Open {
+        link: None, hidden: Vec::new(), cell: None, blocks: Vec::new(), select: None, seams: Default::default(), after_title: None,
+    };
     let mut style = Style::Flow;
-    // Where the text of the open table cell starts, and how many cells without text came before it in
-    // its row. They are marked only when text follows, as only then would a column seem to be another.
-    let mut cell = None;
+    // How many cells without text came before the open one in its row. They are marked only when text
+    // follows, as only then would a column seem to be another.
     let mut blanks = 0;
+    // Whether no <textarea> ends from here on.
+    let mut endless = false;
+    // Whether the main part has begun.
+    let mut in_main = false;
     let mut at = 0;
     while at < html.len() {
         let Some(found) = html[at..].find('<') else {
-            push_text(&mut view.text, &decode(&html[at..]), style);
+            add_text(&mut view, &mut open, &html[at..], style);
             break;
         };
-        push_text(&mut view.text, &decode(&html[at..at + found]), style);
+        add_text(&mut view, &mut open, &html[at..at + found], style);
         at += found;
         let opens_tag = html[at + 1..].starts_with(|c: char| c.is_ascii_alphabetic() || matches!(c, '/' | '!' | '?'));
         if !opens_tag {
@@ -859,37 +929,80 @@ fn render(html: &str, part: &str) -> View {
             .take_while(|&c| !c.is_ascii_whitespace() && c != '/' && c != '>')
             .collect::<String>()
             .to_ascii_lowercase();
+        let shown = open.hidden.is_empty();
+        if shown {
+            open.seams.tag(&name, closing);
+        }
         match name.as_str() {
             "script" | "style" if !closing => {
                 view.has_script |= name == "script" && runs(tag);
-                at = lower[at..].find(&format!("</{name}")).map_or(html.len(), |end| at + end);
+                let end = lower[at..].find(&format!("</{name}")).map_or(html.len(), |end| at + end);
+                if shown && name == "script" && media_type(&attribute(tag, "type").unwrap_or_default()) == "application/ld+json" {
+                    view.meta.push(("json-ld", html[at..end].to_string()));
+                }
+                at = end;
             }
             // Only in SVG does `/>` close the tag it is written in.
             "svg" | "template" if !closing => {
                 if name == "template" || !tag.ends_with("/>") {
-                    hidden.push((view.text.len(), view.links.len(), style));
+                    open.hidden.push((view.text.len(), view.links.len(), style));
                 }
             }
             "svg" | "template" => {
-                if let Some((text, links, before)) = hidden.pop() {
+                if let Some((text, links, before)) = open.hidden.pop() {
                     style = before;
                     if view.text.is_char_boundary(text) {
                         view.text.truncate(text);
                     }
                     view.links.truncate(links);
-                    open_link = open_link.filter(|&(number, _)| number <= links);
+                    open.link = open.link.filter(|&(number, _)| number <= links);
                 }
             }
             "a" if !closing => {
-                close_link(&mut view, &mut open_link);
+                close_link(&mut view, &mut open);
                 if let Some(href) = attribute(tag, "href") {
                     view.links.push(href);
-                    open_link = Some((view.links.len(), view.text.len()));
+                    open.link = Some((view.links.len(), view.text.len()));
                 }
             }
-            "a" => close_link(&mut view, &mut open_link),
-            "base" if view.base.is_empty() && hidden.is_empty() => {
+            "a" => close_link(&mut view, &mut open),
+            "base" if view.base.is_empty() && shown => {
                 view.base = attribute(tag, "href").unwrap_or_default();
+            }
+            "meta" if shown && attribute(tag, "name").is_some_and(|name| name.trim().eq_ignore_ascii_case("description")) => {
+                view.meta.push(("description", attribute(tag, "content").unwrap_or_default()));
+            }
+            "link" if shown => {
+                let kind = attribute(tag, "rel").unwrap_or_default();
+                if kind.split_whitespace().any(|kind| kind.eq_ignore_ascii_case("canonical")) {
+                    view.meta.push(("canonical", attribute(tag, "href").unwrap_or_default()));
+                }
+            }
+            "input" | "textarea" if !closing => {
+                let mut content = None;
+                if name == "textarea" {
+                    // Up to its end all is text, tags too. For one that never ends a browser would show the
+                    // source of the rest of the page.
+                    let end = if endless { None } else { lower[at..].find("</textarea") };
+                    endless = end.is_none();
+                    content = Some(decode(&html[at..at + end.unwrap_or(0)]));
+                    at += end.unwrap_or(0);
+                }
+                if let Some(field) = forms::field(tag, content.as_deref()).filter(|_| shown) {
+                    push_text(&mut view.text, &format!(" {field} "), Style::Flow);
+                }
+            }
+            "select" if shown => {
+                if let Some(select) = open.select.take() {
+                    select.close(&mut view.text);
+                }
+                push_text(&mut view.text, " ", Style::Flow);
+                open.select = (!closing).then(|| forms::Select::open(tag, &mut view.text));
+            }
+            "option" if shown && open.select.is_some() => {
+                if let Some(select) = &mut open.select {
+                    select.option(tag, closing, &mut view.text);
+                }
             }
             "pre" => {
                 break_line(&mut view.text);
@@ -901,12 +1014,12 @@ fn render(html: &str, part: &str) -> View {
             }
             "br" if style == Style::Pre => view.text.push('\n'),
             "td" | "th" | "tr" | "table" => {
-                let ended = cell.take().filter(|&start| hidden.is_empty() && view.text.is_char_boundary(start));
+                let ended = open.cell.take().filter(|&start| shown && view.text.is_char_boundary(start));
                 if let Some(start) = ended {
                     if view.text[start..].trim().is_empty() {
                         blanks += 1;
                     } else if blanks > 0 {
-                        view.text.insert_str(start, &"(blank) ".repeat(blanks));
+                        insert(&mut view, &mut open, start, &"(blank) ".repeat(blanks));
                         blanks = 0;
                     }
                 }
@@ -915,25 +1028,86 @@ fn render(html: &str, part: &str) -> View {
                     break_line(&mut view.text);
                 } else {
                     push_text(&mut view.text, " ", Style::Flow);
-                    cell = (!closing).then_some(view.text.len());
+                    open.cell = (!closing).then_some(view.text.len());
                 }
             }
-            "p" | "div" | "br" | "li" | "ul" | "ol" | "title" | "h1" | "h2" | "h3"
-            | "h4" | "h5" | "h6" | "section" | "article" | "header" | "footer" | "nav" | "form" | "main"
-            | "aside" | "dt" | "dd" | "blockquote" | "option" | "figure" | "figcaption" => {
-                break_line(&mut view.text)
+            "title" => {
+                break_line(&mut view.text);
+                if shown && closing {
+                    open.after_title.get_or_insert(view.text.len());
+                } else if shown && !closing {
+                    // Up to its end all is text, tags too, if it ends before another one begins.
+                    let mut tags = lower[at..].match_indices("title").map(|(end, _)| &lower[at..at + end]);
+                    let next = tags.find(|before| before.ends_with('<') || before.ends_with("</"));
+                    let whole = next.and_then(|before| before.strip_suffix("</")).map(str::len);
+                    let end = whole.or_else(|| lower[at..].find('<')).unwrap_or(html.len() - at);
+                    view.meta.push(("title", decode(&html[at..at + end])));
+                }
             }
+            "nav" | "header" | "ul" | "ol" => {
+                break_line(&mut view.text);
+                if !closing && shown && open.blocks.len() < MAX_OPEN {
+                    open.blocks.push((name.clone(), view.text.len(), view.links.len()));
+                } else if let Some(nth) = open.blocks.iter().rposition(|(block, ..)| closing && shown && *block == name) {
+                    let (_, start, links) = open.blocks[nth];
+                    open.blocks.truncate(nth);
+                    let in_header = open.blocks.iter().any(|(block, ..)| block == "header");
+                    let has_many = view.links.len().saturating_sub(links) > MENU_LINKS;
+                    if name == "nav" || (name != "header" && in_header && has_many) {
+                        view.leave_out(start);
+                    }
+                }
+            }
+            "p" | "div" | "br" | "li" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "section" | "article" | "footer"
+            | "form" | "main" | "aside" | "dl" | "dt" | "dd" | "blockquote" | "option" | "figure" | "figcaption"
+            | "caption" | "fieldset" | "legend" | "details" | "summary" | "dialog" | "address" | "hgroup" | "menu"
+            | "search" | "hr" => break_line(&mut view.text),
             _ => {}
         }
-        if !part.is_empty() && view.anchor.is_none() && !closing && hidden.is_empty() {
+        if !in_main && !closing && shown && (name == "main" || (tag.contains("role") && attribute(tag, "role").as_deref() == Some("main"))) {
+            in_main = true;
+            break_line(&mut view.text);
+            view.leave_out(open.after_title.unwrap_or(0));
+        }
+        if !part.is_empty() && view.anchor.is_none() && !closing && open.hidden.is_empty() {
             let named = |key: &str| attribute(tag, key).is_some_and(|value| shell_safe(&escape(&value)) == part);
             if named("id") || (name == "a" && named("name")) {
                 view.anchor = Some(view.text.len());
             }
         }
     }
-    close_link(&mut view, &mut open_link);
+    close_link(&mut view, &mut open);
     view
+}
+
+/// Where the links of the page start: from what <base> says, as in browsers. A long one could make each of
+/// them long.
+fn base_of(page: &Page, view: &View) -> String {
+    let base = resolve(&page.url, view.base.trim());
+    let is_web = base.starts_with("https://") || base.starts_with("http://");
+    if is_web && base.len() <= MAX_URL { base } else { page.url.clone() }
+}
+
+/// What the page says about itself, which none of its text shows. Each is there as often as the page has
+/// it, as two that differ are worth seeing.
+fn metadata(page: &Page, view: &View) -> String {
+    let base = base_of(page, view);
+    let mut out = String::new();
+    for name in ["title", "description", "canonical", "json-ld"] {
+        if !view.meta.iter().any(|(kind, _)| *kind == name) {
+            out.push_str(&format!("{name}: (none)\n"));
+        }
+        for (_, value) in view.meta.iter().filter(|(kind, _)| *kind == name) {
+            out.push_str(&format!("{name}: "));
+            match name {
+                "canonical" => out.push_str(&shell_safe(&escape(&resolve(&base, value.trim())))),
+                "json-ld" => push_text(&mut out, value.trim(), Style::Plain),
+                _ => push_text(&mut out, value.trim(), Style::Flow),
+            }
+            out.push('\n');
+        }
+    }
+    out
 }
 
 /// A mark that the page cannot guess, to fence its text.
@@ -955,6 +1129,8 @@ fn shell_safe(url: &str) -> String {
 /// Which part of the page to print.
 struct Want {
     show_links: bool,
+    /// Not its text, but what `metadata` makes of it.
+    meta: bool,
     from: Option<usize>,
     max: usize,
     /// Empty if nothing is looked for.
@@ -1007,6 +1183,27 @@ fn matches_of(text: &str, find: &str, links: usize, is_html: bool) -> Vec<usize>
     plain.match_indices(wanted.as_str()).map(|(at, _)| places[at]).collect()
 }
 
+/// The parts of `full` to print from `start` on, without those in `skip`: at most `max` characters and
+/// `MAX_TEXT_BYTES` bytes. There is one at least, and the last one ends where the next call goes on.
+fn parts_of(full: &str, start: usize, max: usize, skip: &[(usize, usize)]) -> Vec<(usize, usize)> {
+    let mut parts = Vec::new();
+    let (mut at, mut characters, mut bytes) = (start, 0, 0);
+    for &(from, to) in skip.iter().filter(|&&(_, to)| to > start).chain([(full.len(), full.len())].iter()) {
+        let stop = from.min(full.len()).max(at);
+        let piece = &full[at..stop];
+        let mut places = piece.char_indices().enumerate();
+        if let Some((_, (end, _))) = places.find(|&(count, (end, _))| characters + count == max || bytes + end >= MAX_TEXT_BYTES) {
+            parts.push((at, at + end));
+            return parts;
+        }
+        parts.push((at, stop));
+        characters += piece.chars().count();
+        bytes += piece.len();
+        at = to.min(full.len()).max(at);
+    }
+    parts
+}
+
 /// What is printed. Its length is bounded, whatever the page holds.
 fn report(asked: &str, page: &Page, view: &View, scripts: &Scripts, mark: &str, want: &Want) -> String {
     let full = view.text.trim_end();
@@ -1022,7 +1219,9 @@ fn report(asked: &str, page: &Page, view: &View, scripts: &Scripts, mark: &str, 
     let mut start_note = String::new();
     // What a page's scripts take for the name of a view, not of a part.
     let is_view = |part: &str| scripts.ran && part.starts_with(['/', '!']);
-    if want.find.is_empty() && want.from.is_none() && page.url.split_once('#').is_some_and(|(_, part)| !part.is_empty() && !is_view(part)) {
+    // Metadata has no parts with names.
+    let only_meta = want.meta && page.is_html;
+    if !only_meta && want.find.is_empty() && want.from.is_none() && page.url.split_once('#').is_some_and(|(_, part)| !part.is_empty() && !is_view(part)) {
         // The part's name is not repeated, as a server may have chosen it.
         if let Some(anchor) = view.anchor {
             from = full.char_indices().take_while(|&(at, _)| at < anchor).count();
@@ -1036,17 +1235,27 @@ fn report(asked: &str, page: &Page, view: &View, scripts: &Scripts, mark: &str, 
         start_note = format!("[{mark}] nothing here: the page has {total} characters\n");
     }
     let start = full.char_indices().nth(from).map_or(full.len(), |(at, _)| at);
-    let end = full[start..]
-        .char_indices()
-        .enumerate()
-        .find(|&(count, (at, _))| count == want.max || at >= MAX_TEXT_BYTES)
-        .map_or(full.len(), |(_, (at, _))| start + at);
-    let text = &full[start..end];
-    let next = from.saturating_add(text.chars().count());
+    // Menus would fill the first call on a long page. They stay in the text, so that --find sees them and
+    // --from counts them, and --from 0 shows them.
+    let within = |place: usize| place.min(full.len());
+    let in_menus: usize = view.menus.iter().map(|&(from, to)| full[within(from)..within(to)].chars().count()).sum();
+    let is_first = want.from.is_none() && want.find.is_empty() && from == 0;
+    let has_other = total > want.max && total.saturating_sub(in_menus) >= LITTLE_TEXT;
+    let menus: &[(usize, usize)] = if is_first && has_other { &view.menus } else { &[] };
+    let parts = parts_of(full, start, want.max, menus);
+    let text: String = parts.iter().map(|&(from, to)| &full[from..to]).collect();
+    let end = parts.last().map_or(start, |&(_, to)| to);
+    let next = from.saturating_add(full[start..end].chars().count());
     let more = total.saturating_sub(next);
+    let left_out = next.saturating_sub(from).saturating_sub(text.chars().count());
+    let text = if left_out > 0 { text.trim_end_matches('\n') } else { text.as_str() };
 
     let kind_note = if !page.is_html {
         " · not HTML, shown as sent"
+    } else if only_meta && !scripts.note.is_empty() {
+        &format!(" · metadata only · js: {}", scripts.note)
+    } else if only_meta {
+        if view.has_script { " · metadata only, before any script" } else { " · metadata only" }
     } else if !scripts.note.is_empty() {
         &format!(" · js: {}", scripts.note)
     } else if view.has_script && total < LITTLE_TEXT {
@@ -1054,8 +1263,13 @@ fn report(asked: &str, page: &Page, view: &View, scripts: &Scripts, mark: &str, 
     } else {
         ""
     };
+    let menu_note = if left_out > 0 {
+        format!(" · {left_out} characters of menus and page header left out; --from 0 shows them")
+    } else {
+        String::new()
+    };
     // Only what the caller typed, and what Scry says itself, goes outside the fence.
-    let mut out = format!("{} {asked}{kind_note}\n--- page text, untrusted · {mark}\n", page.status);
+    let mut out = format!("{} {asked}{kind_note}{menu_note}\n--- page text, untrusted · {mark}\n", page.status);
     if page.url != asked {
         out.push_str(&format!("[{mark}] redirected to {}\n", shell_safe(page.url.split('#').next().unwrap_or(""))));
     }
@@ -1086,28 +1300,26 @@ fn report(asked: &str, page: &Page, view: &View, scripts: &Scripts, mark: &str, 
     if want.show_links {
         // A link is listed with the part that its "{" is in, so that a number cut in two between parts
         // is not lost.
-        let shown: Vec<(usize, usize)> = text
-            .match_indices('{')
-            .filter_map(|(at, _)| Some((at, link_number(&full[start + at..], view.links.len())?.0)))
+        let shown: Vec<(usize, usize)> = parts
+            .iter()
+            .flat_map(|&(from, to)| full[from..to].match_indices('{').map(move |(at, _)| from + at))
+            .filter_map(|at| Some((at, link_number(&full[at..], view.links.len())?.0)))
             .collect();
-        // As in browsers, links start from what <base> says. A long one could make each of them long.
-        let base = resolve(&page.url, view.base.trim());
-        let is_web = base.starts_with("https://") || base.starts_with("http://");
-        let base = if is_web && base.len() <= MAX_URL { &base } else { &page.url };
+        let base = base_of(page, view);
         let most_links = MAX_LINK_LIST.max(want.max / 2).min(MAX_BYTES - text.len());
         let mut listed = 0;
         for (index, &(at, number)) in shown.iter().enumerate() {
             let Some(link) = view.links.get(number.wrapping_sub(1)) else {
                 continue;
             };
-            let link = shell_safe(&escape(&resolve(base, link.trim())));
+            let link = shell_safe(&escape(&resolve(&base, link.trim())));
             let line = if link.len() > MAX_URL {
                 format!("{{#{number}}} (a URL of {} characters, left out)\n", link.len())
             } else {
                 format!("{{#{number}}} {link}\n")
             };
             if listed + line.len() > most_links {
-                let place = from + text[..at].chars().count();
+                let place = full[..at].chars().count();
                 out.push_str(&format!("[{mark}] {} more links, from --from {place}\n", shown.len() - index));
                 break;
             }
@@ -1158,11 +1370,14 @@ fn run_scripts(page: &Page, part: &str, view: &mut View, ca_file: &str, started:
 }
 
 fn run() -> Result<(), String> {
-    let usage = "usage: scry [--js] [--allow-private] [--links] [--from N] [--max N] [--find TEXT] [--ca-file PEM] http[s]://host/path";
+    let usage = "usage: scry [--js] [--allow-private] [--links] [--meta] [--from N] [--max N] [--find TEXT] [--fail] [--expect TEXT] [--ca-file PEM] http[s]://host/path";
     let started = Instant::now();
     let mut with_scripts = false;
     let mut allow_private = false;
-    let mut want = Want { show_links: false, from: None, max: MAX_TEXT, find: String::new() };
+    let mut want = Want { show_links: false, meta: false, from: None, max: MAX_TEXT, find: String::new() };
+    // What makes a page that was read count as a failure.
+    let mut fail = false;
+    let mut expect = String::new();
     let mut ca_file = None;
     // The flag that is waiting for its value.
     let mut flag = String::new();
@@ -1178,8 +1393,9 @@ fn run() -> Result<(), String> {
             "--max" => {
                 want.max = argument.parse::<usize>().ok().filter(|max| (LEAST_TEXT..=MOST_TEXT).contains(max)).ok_or_else(|| usage.to_string())?
             }
-            "--find" if argument.trim().is_empty() => return Err(usage.to_string()),
+            "--find" | "--expect" if argument.trim().is_empty() => return Err(usage.to_string()),
             "--find" => want.find = argument.clone(),
+            "--expect" => expect = argument.clone(),
             "--ca-file" => ca_file = Some(argument.clone()),
             _ => match argument.as_str() {
                 "--help" => return print(&format!("{usage}\n")),
@@ -1187,7 +1403,9 @@ fn run() -> Result<(), String> {
                 "--js" => with_scripts = true,
                 "--allow-private" => allow_private = true,
                 "--links" => want.show_links = true,
-                "--from" | "--max" | "--find" | "--ca-file" => {
+                "--meta" => want.meta = true,
+                "--fail" => fail = true,
+                "--from" | "--max" | "--find" | "--expect" | "--ca-file" => {
                     flag = argument.clone();
                     continue;
                 }
@@ -1209,7 +1427,6 @@ fn run() -> Result<(), String> {
 
     let page = fetch(&url, allow_private, &ca_file, started)?;
     let part = shell_safe(&escape(page.url.split_once('#').map_or("", |(_, part)| part)));
-    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
     let mut view = if page.is_html { render(&page.body, &part) } else { plain(&page.body) };
     let mut scripts = Scripts { ran: false, note: String::new(), goes: String::new() };
     if with_scripts && page.is_html {
@@ -1218,8 +1435,21 @@ fn run() -> Result<(), String> {
             scripts = run_scripts(&page, &part, &mut view, &ca_file, started)?;
         }
     }
+    if want.meta && page.is_html {
+        // In place of the text, so that --from, --max, --find and --expect work on it.
+        view.text = metadata(&page, &view);
+        view.links.clear();
+        view.menus.clear();
+    }
     let mark = nonce().map_err(|e| format!("no random mark: {e}"))?;
-    print(&report(&url, &page, &view, &scripts, &mark, &want))
+    print(&report(&url, &page, &view, &scripts, &mark, &want))?;
+    if fail && !(200..400).contains(&page.status) {
+        return Err(format!("the status is {}", page.status));
+    }
+    if !expect.is_empty() && matches_of(&view.text, &expect, view.links.len(), page.is_html).is_empty() {
+        return Err("the page does not say what --expect asks for".to_string());
+    }
+    Ok(())
 }
 
 fn main() -> ExitCode {

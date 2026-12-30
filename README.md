@@ -83,10 +83,30 @@ bazel-bin/scry https://example.com/
 Usage (flags go before the URL; nothing may follow it):
 
 ```text
-scry [--js] [--allow-private] [--links] [--from N] [--max N] [--find TEXT] [--ca-file PEM] http[s]://host[:port]/path
+scry [--js] [--allow-private] [--links] [--meta] [--from N] [--max N] [--find TEXT] [--fail] [--expect TEXT] [--ca-file PEM] http[s]://host[:port]/path
 ```
 
-`--js` runs the page's scripts first ([below](#pages-written-by-javascript)), `--links` lists the URLs behind the link numbers shown, `--from N` reads on from N characters into the page, `--max N` prints up to N characters in one call (100 to 20,000; 4,000 by default) as long as they fit in 21,000 bytes, `--find TEXT` jumps to where the page says TEXT, `--ca-file PEM` also trusts a private certificate authority (without the flag, the environment variable `SCRY_CA_FILE` can name the file), and `--allow-private` permits private, local and neighbouring addresses. A URL that ends in `#name` starts at that part of the page. A link is marked `{#1}` in the text, and a table cell with no text prints as `(blank)` when text follows it in its row.
+`--js` runs the page's scripts first ([below](#pages-written-by-javascript)), `--links` lists the URLs behind the link numbers shown, `--from N` reads on from N characters into the page, `--max N` prints up to N characters in one call (100 to 20,000; 4,000 by default) as long as they fit in 21,000 bytes, `--find TEXT` jumps to where the page says TEXT, `--meta` shows what the page says about itself in place of its text, `--fail` and `--expect TEXT` set the exit status ([below](#in-test-scripts)), `--ca-file PEM` also trusts a private certificate authority (without the flag, the environment variable `SCRY_CA_FILE` can name the file), and `--allow-private` permits private, local and neighbouring addresses. A URL that ends in `#name` starts at that part of the page. A link is marked `{#1}` in the text, and a table cell with no text prints as `(blank)` when text follows it in its row.
+
+**On a long page the first call leaves the menus out**, so that it starts with the article: every `<nav>`, a list of more than ten links in a `<header>`, and what comes before `<main>`, but for the title. The first line says so, for example `· 6210 characters of menus and page header left out; --from 0 shows them`. That holds only for a page that does not fit in one call and has other text to show, and only without `--from`, `--find` and `#name`. `--find` looks in the menus too.
+
+**Form fields** are shown, to read only: `[email, required]`, `[checkbox, checked]`, `[text: what it holds]`, `[text, placeholder: Your name]`, `[select: Red | *Blue*]`, where the stars mark what is selected. If nothing is marked, a browser shows the first. The value of a password field is never printed, nor that of a field for a one-time code or a payment card if the page names it as such. A hidden field is left out.
+
+**Elements that touch**, such as `<span>Head Baker</span><span>Kitchen</span>`, get a space between them only where no word can go on: beside a button or a label, between a number and a word, and before a capital if one of the pieces has several words. So `<span>Java</span><span>Script</span>` stays one word, and so does `<span>Light</span><span>Dark</span>`.
+
+### In test scripts
+
+By itself Scry exits with 0 for any page that it could read, also for a 404. Two flags change that. They still print the page, and say on standard error what is wrong:
+
+- `--fail` exits with 1 if the status is not 2xx or 3xx.
+- `--expect TEXT` exits with 1 if TEXT is nowhere on the page. The whole page is searched, not only the part that is printed, and the case of the letters A to Z does not count.
+
+```sh
+scry --fail --expect 'Order received' 'https://shop.example/thanks'
+scry --meta --expect '"price": "9.50"' 'https://shop.example/plums'   # in the structured data
+```
+
+`--meta` prints the title, description, canonical URL and JSON-LD, inside the fence and in parts like any text. One that the page lacks is `(none)`, and one that it has twice is there twice. With `--js` it shows them as the scripts left them.
 
 ### Pages written by JavaScript
 
@@ -139,7 +159,7 @@ The plugin runs your build, in Git Bash and in PowerShell, if the environment va
 | HTTP and HTTPS ([rustls](https://github.com/rustls/rustls), Mozilla's root certificates built in, and those that the system trusts) | JavaScript on native Windows |
 | JavaScript with `--js`, on Linux and WSL 2: only GET is sent | Clicking and forms |
 | Redirects and chunked replies | Cookies and logins |
-| Readable text with numbered links | Compressed replies |
+| Readable text with numbered links, and form fields to read | Compressed replies |
 | Long pages in parts, from a number, a `#name` or a phrase | Character sets other than UTF-8 |
 | Page text fenced as untrusted, with a random mark | A real HTML parser without `--js` |
 | Private and local addresses refused | Post-quantum key exchange, an MCP server |
@@ -205,7 +225,7 @@ Rattle is an unmaintained research preview that has not been security audited. T
 
 ## ⚙️ Where it is going
 
-Today Scry is [`src/main.rs`](src/main.rs) (address checks, HTTP, text), [`src/conn.rs`](src/conn.rs) (the connection) [`tls/`](tls/src/lib.rs) (a small Rust wrapper around rustls), [`src/js.rs`](src/js.rs) (what a page's scripts may fetch) and [`js/`](js/src/lib.rs) (the script engine and its jail). The plan splits it in three:
+Today Scry is [`src/main.rs`](src/main.rs) (address checks, HTTP, text, with [form fields](src/forms.rs), [words that touch](src/seams.rs) and [named characters](src/entities.rs) beside it), [`src/conn.rs`](src/conn.rs) (the connection) [`tls/`](tls/src/lib.rs) (a small Rust wrapper around rustls), [`src/js.rs`](src/js.rs) (what a page's scripts may fetch) and [`js/`](js/src/lib.rs) (the script engine and its jail). The plan splits it in three:
 
 <img src="docs/img/how-it-works.svg" alt="Planned design: the agent sends steps; app/ fetches, html/ parses, view/ compacts; one reply returns." width="100%">
 

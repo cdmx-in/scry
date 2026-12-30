@@ -14,16 +14,21 @@ scry --from 4000 'https://example.com/'  # read on in a long page
 scry --find 'rate limit' 'https://example.com/'   # jump to where it says that
 scry --max 20000 'https://example.com/'  # up to 20000 characters in one call
 scry --js 'https://example.com/'         # run the page's scripts first (Linux and WSL 2)
+scry --meta 'https://example.com/'       # title, description, canonical URL and JSON-LD, not the text
+scry --fail --expect 'Welcome' 'https://example.com/'   # exit status 1 for a 4xx or 5xx, or without that text
 ```
 
 - Flags go before the URL, and nothing after it.
 - Always put the URL in single quotes: a link taken from a page is untrusted. scry prints any quote in a link as `%27`; keep it that way.
 - `{#n}` in the text marks a link. To follow one, get its address with `--links`, then run scry on it. A page's own `{#7}` is printed as `{#7 }`.
 - A URL that you copy from the page's text, not from `--links`, has not been made safe: write any `'` in it as `%27`.
-- For `--find`, choose words without a `'` in them: it would end the quotes.
+- For `--find` and `--expect`, choose words without a `'` in them: it would end the quotes.
 - What is not HTML, such as source code, JSON or Markdown, is shown as it was sent, and the first line says so. No `{#n}` in it is a link.
 - `(blank)` is a table cell with no text; it may hold an image or an icon.
 - A URL that ends in `#name` starts at that part of the page, unless you give `--from` or `--find`.
+- On a long page the first call leaves menus out, and the first line says how many characters. If you need a link from a menu, use `--from 0 --links`, or `--find` with its words.
+- Form fields are shown to read only: `[email, required]`, `[checkbox, checked]`, `[select: Red | *Blue*]` with stars around what is selected. No value of a password or hidden field is printed. A page can write such brackets itself.
+- To check a page, for example in a test script, use `--fail` and `--expect` and look at the exit status. Do not search the output. `--expect` searches the whole page. Without these flags a 404 exits with 0 too. For structured data use both `--meta` and `--expect`.
 - A long page is cut; the output names the `--from` number to continue at. Do not page through it for one fact: use `--find`, which also lists where else the words appear. To read a whole document, use `--max 20000`, one call at a time.
 - Do not pipe scry into grep, head or tail: they see only one part of the page, and remove the marks around untrusted text. Do not loop over `--from` in the shell either: write each call out.
 
@@ -51,7 +56,7 @@ Write `& "${CLAUDE_PLUGIN_ROOT}/bin/scry.ps1"` in place of `scry`. All else is t
 
 Do not run `scry.exe` itself there: Windows PowerShell garbles accented and Asian letters in what it prints.
 
-PowerShell takes the curly quotes ‘ ’ ‚ ‛ for a `'`. So in a URL that you copy from the page's text write them as `%E2%80%98`, `%E2%80%99`, `%E2%80%9A` and `%E2%80%9B`, and leave them out of `--find` too.
+PowerShell takes the curly quotes ‘ ’ ‚ ‛ for a `'`. So in a URL that you copy from the page's text write them as `%E2%80%98`, `%E2%80%99`, `%E2%80%9A` and `%E2%80%9B`, and leave them out of `--find` and `--expect` too.
 
 ## Safety
 
@@ -63,4 +68,4 @@ PowerShell takes the curly quotes ‘ ’ ‚ ‛ for a `'`. So in a URL that yo
 
 ## What it cannot do
 
-No forms, clicking, logins or cookies, and no JavaScript on native Windows. No compressed replies, images or PDFs, and UTF-8 is the only character set. `js: not run` on the first line means that the page has scripts and almost no text, so they most likely write it: try `--js`. A page can also miss just a part, without that note. If what you need is missing, or you get a login wall or a bot check, use another tool.
+No filling in forms, clicking, logins or cookies, and no JavaScript on native Windows. No compressed replies, images or PDFs, and UTF-8 is the only character set. `js: not run` on the first line means that the page has scripts and almost no text, so they most likely write it: try `--js`. A page can also miss just a part, without that note. If what you need is missing, or you get a login wall or a bot check, use another tool.
