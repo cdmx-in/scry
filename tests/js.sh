@@ -47,8 +47,8 @@ ip addr add 169.254.169.254/32 dev lo
 inside=(127.0.0.1 8001 127.0.0.1 80 127.0.0.1 443 127.0.0.2 8000 127.0.0.2 443 ::1 8000 10.9.0.1 8000
   93.184.217.34 8000 169.254.169.254 80)
 near=(93.184.217.36 8000)
-python3 -I -u "$server" "$log" "$work/hosts" "$site" 127.0.0.1 53 127.0.0.1 8000 "${inside[@]}" > "$work/here" 2>&1 &
-nsenter -t $world -n python3 -I -u "$server" "$log" "$work/hosts" "$site" 93.184.200.1 8000 "${near[@]}" > "$work/there" 2>&1 &
+python3 -I -u "$server" "$log" "$work/hosts" "$site" 127.0.0.1 53 127.0.0.1 8000 127.0.0.1 "8450=$pki/good" "${inside[@]}" > "$work/here" 2>&1 &
+nsenter -t $world -n python3 -I -u "$server" "$log" "$work/hosts" "$site" 93.184.200.1 8000 93.184.200.1 "8450=$pki/good" "${near[@]}" > "$work/there" 2>&1 &
 # TLS on 8444, and plain on 8443.
 python3 -I -u "${server%/*}/server.py" 127.0.0.1 8443 "$site" "$pki/good" > "$work/tls" 2>&1 &
 for _ in $(seq 100); do [ -s "$work/here" ] && [ -s "$work/there" ] && [ -s "$work/tls" ] && break; sleep 0.1; done
@@ -62,11 +62,85 @@ hasnt() { if [[ $3 == *"$2"* ]]; then bad "$1: found '$2'"; else ok "$1"; fi; }
 run() { timeout 60 "$work/scry" "$@" 2>&1; }
 js() { run --js --allow-private "$@"; }
 
+# Pages that name scripts in their HTML, which Scry may fetch before their turn.
+# tags SCRIPT...: a script tag for each. One that starts with a word and a space has that attribute.
+tags() {
+  local src
+  for src in "$@"; do
+    case $src in
+      *' '*) echo "<script ${src%% *} src='${src#* }'></script>" ;;
+      *) echo "<script src='$src'></script>" ;;
+    esac
+  done
+}
+crowd() { local n; for ((n = 0; n < $2; n++)); do tags "$1?$n"; done; }
+{
+  echo '<!doctype html><title>Pauses</title><p id="out">order:</p>'
+  tags "defer /pause?0.3"
+  tags /pause?0.9 /pause?0.7
+  echo "<script>out.textContent += ' inline';</script>"
+  tags /pause?0.4 "type=module /pause?0.8" /pause?0.4 /pause?0.5
+} > "$site/js/pauses.html"
+{
+  echo '<!doctype html><title>Stalled crowd</title><p id="out">before</p>'
+  echo "<script>out.textContent = 'made before the wait';</script>"
+  crowd /slow 20
+} > "$site/js/stalled-crowd.html"
+{
+  echo '<!doctype html><title>Adds</title><p id="out">order:</p><script>'
+  echo "for (const n of [0.8, 0.6, 0.7]) document.head.append(Object.assign(document.createElement('script'), { src: '/pause?' + n }));"
+  echo '</script>'
+} > "$site/js/adds.html"
+{
+  echo '<!doctype html><title>Fetches</title><p id="out">it was</p><script>'
+  echo "const stop = new AbortController(); fetch('/pause?0.1').then(() => stop.abort());"
+  echo "fetch('/taken-back', { signal: stop.signal }).catch(() => { out.textContent += ' taken back'; });"
+  echo '</script>'
+} > "$site/js/fetches.html"
+{
+  echo '<!doctype html><title>Links</title><div id="out"></div>'
+  seq -f '<p><a href="/link-%g">link</a></p>' 3000
+  echo '<script>let all = 0; for (const link of document.querySelectorAll("a")) all += link.href.length; out.textContent = `${all} characters`;</script>'
+} > "$site/js/links.html"
+{ echo '<!doctype html><title>Crowd</title><p>many scripts</p>'; crowd /one-of-many 310; } > "$site/js/crowd.html"
+{
+  echo '<!doctype html><title>Large</title><p id="out"></p><script>var got = 0;</script>'
+  crowd /large 12
+  echo "<script type='module'>out.textContent = got + ' large scripts';</script>"
+} > "$site/js/large.html"
+{
+  echo '<!doctype html><title>Unasked</title><p id="out">no script ran</p>'
+  tags "nomodule /unasked" "type=text/template /unasked" "type=application/json /unasked"
+  echo '<link rel="modulepreload" href="/unasked"><link rel="preload" as="script" href="/unasked"><link rel="prefetch" href="/unasked">'
+  echo '<!-- <script src="/unasked"></script> --><template><script src="/unasked"></script></template>'
+  echo '<textarea><script src="/unasked"></script></textarea><p title="<script src=/unasked></script>">'
+  tags /js/mixed.js
+} > "$site/js/unasked.html"
+{ echo '<!doctype html><title>Mixed</title><p id="out">no script ran</p>'; tags http://93.184.200.1:8000/js/mixed.js; } \
+  > "$site/js/names-mixed.html"
+# All that a page's HTML can name of what Scry refuses: see hostile.js.
+{
+  echo '<!doctype html><title>Names</title><p id="out">no script ran</p>'
+  for host in 127.0.0.1:8001 127.0.0.2:8000 '[::1]:8000' 10.9.0.1:8000 93.184.217.34:8000 93.184.217.36:8000 169.254.169.254 \
+    localhost:8000 inside.test:8000 near.test:8000 2130706434:8000 127.2:8000 0x7f.0.0.2:8000 0.0.0.0:8001 '[::]:8000' \
+    '[::ffff:127.0.0.2]:8000' '[::ffff:7f00:2]:8000' user:password@127.0.0.2:8000; do
+    tags "http://$host/reached-named" "https://$host/reached-named" "async /to?http://$host/reached-named" \
+      "type=module http://far.test:8000/to?http://$host/reached-named"
+  done
+  # Out to the far server and back, also when this page is the one that was typed.
+  tags http://far.test:8000/to?http://home.test:8000/reached-back "/to?http://far.test:8000/to?http://home.test:8000/reached-round"
+  echo "<script>out.textContent = 'the page named them all';</script>"
+} > "$site/js/names.html"
+# From its first script on, the page's own name leads further inside.
+{ echo '<!doctype html><title>Rebinds</title><p id="out">some text</p>'; tags /rebind; crowd /after-rebind 30; } > "$site/js/rebinds.html"
+
 # These take as long as they may, so the rest does not wait for them.
 js $home/endless.html > "$work/endless" &
 endless=$!
 js $home/stalls.html > "$work/stalls" &
 stalls=$!
+js $home/stalled-crowd.html > "$work/stalled-crowd" &
+crowd=$!
 
 # The jail. The worker inside it tries to get out, from native code.
 # escapes NAME COMMAND...
@@ -123,6 +197,11 @@ hasnt "what they replaced is gone" "Please wait" "$page"
 has "without --js nothing changes" "app.html · js: not run" "$(run --allow-private $home/app.html)"
 has "--meta shows what scripts wrote" $'\ntitle: Shop\n' "$(js --meta $home/app.html)"
 has "and the first line says that they ran" "app.html · metadata only · js: run, 3 requests" "$(js --meta $home/app.html)"
+has "links start from a <base>, however it came" "none: /js/x, made: /made/x, gone: /js/x, written: /written/x, inserted: /inserted/x, imported: /imported/x, moved: /moved/x, copied: /copied/x" "$(js $home/based.html)"
+begun=${EPOCHREALTIME/./}
+has "a script reads the addresses of many links" "91893 characters" "$(js $home/links.html)"
+took=$(((${EPOCHREALTIME/./} - begun) / 1000))
+[ $took -lt 3000 ] && ok "and has them soon" || bad "that took $took ms"
 has "a page with no scripts" "/base.html · js: the page has none" "$(js http://127.0.0.1:8000/base.html)"
 [ "$(js http://127.0.0.1:8000/data.json | sed '2d;$d')" = "$(run --allow-private http://127.0.0.1:8000/data.json | sed '2d;$d')" ] &&
   ok "what is not HTML is shown as before" || bad "--js changes what is not HTML"
@@ -158,6 +237,77 @@ page=$(js $home/many.html)
 has "there is a limit to requests" "10 of 310 requests failed" "$page"
 has "and the page gets the rest" "300 answers" "$page"
 
+has "the same when the HTML names them" "10 of 310 requests failed" "$(: > "$log"; js $home/crowd.html)"
+heard=$(grep -c 'GET /one-of-many' "$log")
+[ "$heard" = 300 ] && ok "and no more than that are sent" || bad "$heard requests were sent"
+page=$(js $home/large.html)
+got=$(sed -n 's/^\([0-9]*\) large scripts$/\1/p' <<< "$page")
+[ "${got:-12}" -le 8 ] && ok "there is a limit to bytes, however many replies come at once" || bad "too many bytes: $page"
+[ "${got:-0}" -ge 3 ] && ok "and the page gets most of what fits" || bad "too few scripts: $page"
+has "and hears of the rest" "$((12 - ${got:-0})) of 12 requests failed" "$(head -1 <<< "$page")"
+
+# Scripts that the HTML names are fetched side by side, and run in the order that they had.
+: > "$log"
+begun=${EPOCHREALTIME/./}
+page=$(js $home/pauses.html)
+took=$(((${EPOCHREALTIME/./} - begun) / 1000))
+has "scripts run in the order of the page" "order: 0.9 0.7 inline 0.4 0.4 0.5 0.3 0.8" "$page"
+[ $took -lt 3000 ] && ok "though they are fetched side by side" || bad "fetching them took $took ms"
+has "and count as before" "js: run, 7 requests" "$(head -1 <<< "$page")"
+[ "$(grep -c 'GET /pause?0.4' "$log")" = 2 ] && ok "one that is named twice is fetched twice" || bad "not fetched twice"
+has "scripts that a script adds are too, in the order that it added them" "order: 0.8 0.6 0.7" "$(js $home/adds.html)"
+[ $(((${EPOCHREALTIME/./} - begun) / 1000 - took)) -lt 2000 ] && ok "and side by side" || bad "one after the other"
+: > "$log"
+has "a script can take back what it wanted to fetch" "it was taken back" "$(js $home/fetches.html)"
+hasnt "since only scripts are fetched before their turn" "/taken-back" "$(cat "$log")"
+: > "$log"
+has "only what will run is fetched" "it ran" "$(js $home/unasked.html)"
+hasnt "and nothing else that the HTML names" "/unasked " "$(sed 's/$/ /' "$log")"
+: > "$log"
+has "a page over https names a script that came without" "no script ran" "$(js --ca-file "$pki/ca.pem" https://127.0.0.1:8444/js/names-mixed.html)"
+hasnt "and it is not asked for" "mixed.js" "$(cat "$log")"
+
+# Connections are used again, but only for the same server, and only once a reply has ended.
+# asks URL...: what the page shows that asks for each, one after the other. The first may be the page's server.
+asks() { local urls; urls=$(IFS=,; echo "$*"); js --ca-file "$pki/ca.pem" "$origin/js/asks.html?$urls"; }
+connections() { grep -o 'connection [0-9][0-9]*' <<< "$1" | sort -u | wc -l; }
+for origin in http://127.0.0.1:8000 https://127.0.0.1:8450; do
+  at=${origin%%:*}
+  page=$(asks /connection /chunked /connection /empty /connection)
+  [ "$(connections "$page")" = 1 ] && ok "$at: a connection is used again" || bad "$at: a connection is not used again: $page"
+  has "$at: whatever way a reply says where it ends" "request 5" "$page"
+  has "$at: and each request gets its own reply" "/chunked gave some" "$page"
+  for extra in extra extra-late extra-chunked; do
+    page=$(asks /$extra wait /connection)
+    has "$at: a reply with more after it is read ($extra)" "/$extra gave some" "$page"
+    has "$at: and the next request has a new connection" ", request 1" "$page"
+    hasnt "$at: so that it does not get the rest" "forged" "$page"
+  done
+  page=$(asks /both /connection)
+  has "$at: a reply that gives its length in two ways is read" "/both gave some" "$page"
+  has "$at: and leaves its connection to no other request" ", request 1" "$page"
+  : > "$log"
+  page=$(asks /connection /close wait /connection /close-next /connection /never /connection)
+  hasnt "$at: a connection that the server closed is no failure" "/connection failed" "$page"
+  has "$at: a request that nobody answers is" "/never failed" "$page"
+  has "$at: in the first line too" "1 of 7 requests failed" "$(head -1 <<< "$page")"
+  [ "$(grep -c 'GET /never' "$log")" -le 2 ] && ok "$at: and it is not sent over and over" || bad "$at: sent more than twice"
+  begun=$SECONDS
+  has "$at: what comes before a reply is not the reply" "/hints gave after the hints" "$(asks /empty /hints /empty)"
+  [ $((SECONDS - begun)) -lt 8 ] && ok "$at: a reply with no body is not waited for" || bad "$at: waited for a body"
+done
+origin=http://127.0.0.1:8000
+page=$(asks http://far.test:8000/connection http://evil.test:8000/connection http://far.test:8000/connection)
+has "two names for one address" "evil.test:8000, connection" "$page"
+[ "$(connections "$page")" = 2 ] && ok "do not share a connection" || bad "two names share a connection: $page"
+has "but each has its own" "far.test:8000, connection" "$(grep 'request 2' <<< "$page")"
+page=$(asks https://far.test:8450/connection http://far.test:8450/connection https://far.test:8450/connection)
+has "nor do https and http" "http://far.test:8450/connection failed" "$page"
+has "while https goes on with its own" "request 2" "$page"
+: > "$log"
+page=$(js --links $home/app.html)
+[ "$(grep -c '^127.0.0.1 8000 TCP' "$log")" = 2 ] && ok "a page's scripts and data come over one connection" || bad "more connections: $(cat "$log")"
+
 # Hostile pages. home.test is the typed address, evil.test is on the internet; both change where they lead.
 # hostile NAME PINNED ARGUMENTS...
 hostile() {
@@ -166,7 +316,7 @@ hostile() {
   names
   : > "$log"
   page=$(run --js "$@")
-  has "$name: it tried everything" "603 ways tried, the page's own server is $pinned" "$page"
+  has "$name: it tried everything" "639 ways tried, the page's own server is $pinned" "$page"
   has "$name: also by way of others" "93.184.200.1 8000 GET /to?http://127.0.0.2:8000/reached-redirect" "$(cat "$log")"
   hasnt "$name: nothing it wanted arrived" "reached-" "$(grep -v ' GET /to?' "$log")"
   heard=$(grep -vE '^(127\.0\.0\.1|93\.184\.200\.1) 8000 ' "$log" | sort | uniq -c) || true
@@ -178,6 +328,32 @@ hasnt "a page on the internet: its name is no way in later" "127.0.0.1 8000 GET 
 hostile "with --allow-private" gone --allow-private http://evil.test:8000/js/hostile.html
 hasnt "with --allow-private: its name is no way in later" "127.0.0.1 8000 GET /after-rebind" "$(cat "$log")"
 hostile "a page of this machine" there --allow-private http://home.test:8000/js/hostile.html
+
+# The same for scripts that the HTML names, which are asked for before any script has run.
+# named NAME ARGUMENTS...
+named() {
+  local name=$1 page heard
+  shift
+  : > "$log"
+  page=$(run --js "$@")
+  has "$name: the scripts were named" "the page named them all" "$page"
+  has "$name: also by way of others" "93.184.200.1 8000 GET /to?http://127.0.0.2:8000/reached-named" "$(cat "$log")"
+  hasnt "$name: none that is refused arrived" "reached-" "$(grep -v ' GET /to?' "$log")"
+  heard=$(grep -vE '^(127\.0\.0\.1|93\.184\.200\.1) 8000 ' "$log" | sort | uniq -c) || true
+  [ -z "$heard" ] && ok "$name: nor any connection or packet" || bad "$name: something arrived: $heard"
+}
+names
+named "named on the internet" http://evil.test:8000/js/names.html
+named "named with --allow-private" --allow-private http://evil.test:8000/js/names.html
+named "named by this machine" --allow-private http://home.test:8000/js/names.html
+for flag in --js --allow-private; do
+  names
+  : > "$log"
+  page=$(run --js $flag http://evil.test:8000/js/rebinds.html)
+  has "a page whose name changes as its scripts are fetched ($flag)" "some text" "$page"
+  hasnt "gets none from where it leads then" "127.0.0.1 8000 GET" "$(cat "$log")"
+done
+names
 
 # Those listeners do hear: what a script was refused arrives when Scry is asked for it.
 : > "$log"
@@ -199,4 +375,8 @@ wait $stalls || true
 page=$(cat "$work/stalls")
 has "and those that wait for a server" "scripts were still at work when time ran out" "$(head -1 <<< "$page")"
 has "and that page is shown" "made before the wait" "$page"
+wait $crowd || true
+page=$(cat "$work/stalled-crowd")
+has "and many scripts that wait for a server" "js: run, but parts of the page may be missing" "$(head -1 <<< "$page")"
+has "and their page is shown" "made before the wait" "$page"
 exit $failed

@@ -68,6 +68,7 @@ struct Page {
 /// The one address that a page's scripts may reach though Scry refuses it: the one that the page itself
 /// came from, when --allow-private was needed for that.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[derive(Clone)]
 struct Home {
     https: bool,
     authority: String,
@@ -366,6 +367,9 @@ struct Reply {
     head: String,
     body: Vec<u8>,
     cut: bool,
+    /// Whether the connection is free for another request.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    free: bool,
 }
 
 /// The size line that `raw` starts with: where the chunk's data begins, and its length. `None` if
@@ -403,7 +407,16 @@ fn take_chunks(raw: &[u8], at: &mut usize, body: &mut Vec<u8>) -> Result<bool, S
     }
 }
 
-fn read_reply(conn: &mut Conn, started: Instant) -> Result<Reply, String> {
+/// Whether a server that was asked to leave the connection open does so after the reply with this head.
+fn stays_open(head: &str) -> bool {
+    let closes = |line| value_of(line, "connection").is_some_and(|value| value.to_ascii_lowercase().contains("close"));
+    // One that gives the length in both ways may mean another end than the one that was found.
+    let lengths = [header(head, "transfer-encoding"), header(head, "content-length")].iter().flatten().count();
+    head.starts_with("HTTP/1.1 ") && lengths < 2 && !head.lines().any(closes)
+}
+
+/// Reads one reply. `stays` says that the server was asked to leave the connection open after it.
+fn read_reply(conn: &mut Conn, stays: bool, started: Instant) -> Result<Reply, String> {
     let mut reply = Vec::new();
     let mut chunk = [0; 16384];
     // Where the body starts, and where it ends if the server said.
@@ -437,17 +450,29 @@ fn read_reply(conn: &mut Conn, started: Instant) -> Result<Reply, String> {
             Err(e) => return Err(e),
         };
         reply.extend_from_slice(&chunk[..count]);
-        if body_at.is_none() {
+        while body_at.is_none() {
             if let Some(at) = reply.windows(4).position(|w| w == b"\r\n\r\n") {
-                body_at = Some(at + 4);
                 let head = String::from_utf8_lossy(&reply[..at]).into_owned();
+                let status = if stays { status_of(&head)? } else { 0 };
+                if matches!(status, 100..=199) {
+                    // Not the reply yet, such as "103 Early Hints".
+                    reply = reply.split_off(at + 4);
+                    continue;
+                }
+                body_at = Some(at + 4);
                 chunked = header(&head, "transfer-encoding").is_some_and(|coding| coding.eq_ignore_ascii_case("chunked"));
                 // A chunked reply says itself where it ends.
                 let length = header(&head, "content-length").filter(|_| !chunked).and_then(|v| v.parse::<usize>().ok());
                 end = length.map(|length| length.saturating_add(at + 4));
+                if matches!(status, 204 | 304) {
+                    // These have no body, and need not say so.
+                    (chunked, end) = (false, Some(at + 4));
+                }
                 next_chunk = at + 4;
             } else if reply.len() > MAX_HEADERS {
                 return Err("the reply's headers are too long".to_string());
+            } else {
+                break;
             }
         }
         if chunked && take_chunks(&reply, &mut next_chunk, &mut joined)? {
@@ -460,6 +485,10 @@ fn read_reply(conn: &mut Conn, started: Instant) -> Result<Reply, String> {
     let Some(body_at) = body_at else {
         return Err("the reply is not HTTP".to_string());
     };
+    // Where the reply says that it ends. Chunks end with an empty line, or with trailers, which no server
+    // here has been asked for.
+    let ends = if whole { chunk_line(&reply[next_chunk..])?.map(|(start, _)| next_chunk + start + 2) } else { end };
+    let free = stays && !cut && ends == Some(reply.len()) && (!whole || reply.ends_with(b"\r\n"));
     if let Some(end) = end {
         cut |= reply.len() < end;
         reply.truncate(end);
@@ -478,7 +507,8 @@ fn read_reply(conn: &mut Conn, started: Instant) -> Result<Reply, String> {
         body = joined;
     }
     let head = String::from_utf8_lossy(&reply).into_owned();
-    Ok(Reply { head, body, cut })
+    let free = free && stays_open(&head);
+    Ok(Reply { head, body, cut, free })
 }
 
 /// Spaces and non-ASCII as `%XX`, and tabs and line breaks dropped, as browsers do.
@@ -547,15 +577,17 @@ fn quoted(text: &str) -> String {
     escape(text).chars().take(MAX_QUOTE).collect()
 }
 
-/// Sends one GET over the connected `socket`, with the header lines `lines`, and reads the reply.
-fn exchange(socket: TcpStream, target: &Target, ca_file: &str, version: &str, lines: &str, started: Instant) -> Result<Reply, String> {
-    let mut conn = Conn::new(socket, target.https, &target.name, ca_file, time_left(started)?)?;
+/// Sends one GET over `conn`, with the header lines `lines`, and reads the reply. With `stays` it asks the
+/// server to leave the connection open after that, which takes HTTP/1.1, where servers say where a reply ends.
+/// HTTP/1.0 asks for a body that is not chunked, though some servers send chunks anyway.
+fn exchange(conn: &mut Conn, target: &Target, lines: &str, stays: bool, started: Instant) -> Result<Reply, String> {
+    let (version, connection) = if stays { ("1.1", "keep-alive") } else { ("1.0", "close") };
     let request = format!(
-        "GET {} HTTP/{version}\r\nHost: {}\r\nUser-Agent: {AGENT}\r\n{lines}Accept-Encoding: identity\r\nConnection: close\r\n\r\n",
+        "GET {} HTTP/{version}\r\nHost: {}\r\nUser-Agent: {AGENT}\r\n{lines}Accept-Encoding: identity\r\nConnection: {connection}\r\n\r\n",
         target.path, target.host
     );
     conn.send(request.as_bytes(), time_left(started)?)?;
-    read_reply(&mut conn, started)
+    read_reply(conn, stays, started)
 }
 
 /// The status in the first line of a reply.
@@ -579,8 +611,8 @@ fn fetch(start: &str, allow_private: bool, ca_file: &str, started: Instant) -> R
         // --allow-private is for the address that was typed. A public server cannot send us inside.
         allow_private &= !is_public(server);
         sender = Some(server);
-        // HTTP/1.0 asks for a body that is not chunked, though some servers send chunks anyway.
-        let reply = exchange(socket, &target, ca_file, "1.0", "Accept: text/html,text/plain;q=0.9,*/*;q=0.1\r\n", started)?;
+        let mut conn = Conn::new(socket, target.https, &target.name, ca_file, None, time_left(started)?)?;
+        let reply = exchange(&mut conn, &target, "Accept: text/html,text/plain;q=0.9,*/*;q=0.1\r\n", false, started)?;
         let head = reply.head.as_str();
         let status = status_of(head)?;
         if matches!(status, 301 | 302 | 303 | 307 | 308) {

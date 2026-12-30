@@ -1,0 +1,15 @@
+<!doctype html><title>Asks</title><div id="out">no script ran</div>
+<script>
+  // Asks for each URL that the query names, one after the other, and shows the answers.
+  (async () => {
+    const lines = [];
+    for (const url of location.search.slice(1).split(',')) {
+      if (url === 'wait') {
+        for (const end = Date.now() + 300; Date.now() < end;) {}
+      } else {
+        lines.push(await fetch(url).then((reply) => reply.text()).then((text) => `${url} gave ${text || 'nothing'}`, () => `${url} failed`));
+      }
+    }
+    out.innerHTML = lines.map((line) => `<p>${line}</p>`).join('');
+  })();
+</script>

@@ -64,7 +64,7 @@ certificate() {
   quiet openssl ca -batch -notext -config "$pki/ca.cnf" -cert "$pki/ca.pem" -keyfile "$pki/ca.key" \
     -extfile "$pki/$1.ext" -in "$pki/$1.csr" -out "$pki/$1.pem" "${@:3}"
 }
-certificate good DNS:localhost,IP:127.0.0.1,IP:93.184.216.34 -days 2
+certificate good DNS:localhost,DNS:far.test,IP:127.0.0.1,IP:93.184.216.34 -days 2
 certificate wrong DNS:other.test -days 2
 certificate expired IP:127.0.0.1 -startdate 20200101000000Z -enddate 20200102000000Z
 
