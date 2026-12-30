@@ -130,13 +130,15 @@ pub fn start(url: &str, html: &str, millis: u64) -> Js {
 }
 
 /// Waits for the worker: 1 when it wants `url` with GET, 2 when it wants it with another method, 3 when
-/// the page is ready, and 0 when it failed. Anything else that it says is a failure too.
+/// the page is ready, 4 once it is jailed, and 0 when it failed. Anything else that it says is a failure
+/// too.
 pub fn next(js: &mut Js) -> u32 {
     let Some((child, _, output)) = &mut js.child else { return 0 };
     let mut step = || -> io::Result<u32> {
         let line = read_line(output)?;
         let words: Vec<&str> = line.split(' ').collect();
         match words[..] {
+            ["J"] => Ok(4),
             ["F", method, url] if url.len() <= MAX_URL && url.bytes().all(|b| b.is_ascii_graphic()) => {
                 js.url = url.to_string();
                 Ok(if method == "GET" { 1 } else { 2 })
@@ -638,6 +640,10 @@ pub fn worker(test: bool) -> ! {
             probe();
             return Ok(());
         }
+        // Scry fetches nothing for a script before it knows that one will run in a jail.
+        let mut told = io::stdout();
+        writeln!(told, "J")?;
+        told.flush()?;
         let (url, html, millis) = {
             let mut input = io::stdin().lock();
             let line = read_line(&mut input)?;

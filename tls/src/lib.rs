@@ -8,7 +8,7 @@
 
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::TcpStream;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use rustls::crypto::ring::kx_group;
@@ -151,11 +151,19 @@ fn config(ca_file: &str) -> Result<ClientConfig, &'static str> {
         .with_no_client_auth())
 }
 
+/// One setup for all connections of a run: the roots are read once, and a server that was seen before
+/// is greeted the short way.
+fn shared_config(ca_file: &str) -> Result<Arc<ClientConfig>, &'static str> {
+    static MADE: OnceLock<(String, Result<Arc<ClientConfig>, &'static str>)> = OnceLock::new();
+    let (file, made) = MADE.get_or_init(|| (ca_file.to_string(), config(ca_file).map(Arc::new)));
+    if file == ca_file { made.clone() } else { config(ca_file).map(Arc::new) }
+}
+
 fn handshake(mut socket: TcpStream, host: &str, ca_file: &str, until: Instant) -> Result<(ClientConnection, TcpStream), &'static str> {
     // Without this the request waits for the server to acknowledge the end of the handshake.
     let _ = socket.set_nodelay(true);
     let name = ServerName::try_from(host.to_string()).map_err(|_| "the host name is not valid for TLS")?;
-    let mut conn = ClientConnection::new(Arc::new(config(ca_file)?), name).map_err(|_| FAILED)?;
+    let mut conn = ClientConnection::new(shared_config(ca_file)?, name).map_err(|_| FAILED)?;
     while conn.is_handshaking() {
         flush(&mut conn, &mut socket, until).map_err(|e| describe(&e))?;
         if conn.is_handshaking() && fill(&mut conn, &mut socket, until).map_err(|e| describe(&e))? == 0 {

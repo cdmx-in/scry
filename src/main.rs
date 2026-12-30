@@ -61,6 +61,7 @@ struct Page {
 /// The one address that a page's scripts may reach though Scry refuses it: the one that the page itself
 /// came from, when --allow-private was needed for that.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[derive(Clone)]
 struct Home {
     https: bool,
     authority: String,
@@ -81,6 +82,9 @@ struct View {
     text: String,
     links: Vec<String>,
     has_script: bool,
+    /// The addresses, as the page writes them, of the scripts that it will ask for.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    scripts: Vec<String>,
     /// What `<base href>` says, or nothing.
     base: String,
     /// Where in `text` the part starts that the URL names after its "#".
@@ -814,14 +818,14 @@ fn runs(tag: &str) -> bool {
 
 /// The view of text that is not HTML: as it was sent.
 fn plain(body: &str) -> View {
-    let mut view = View { text: String::new(), links: Vec::new(), has_script: false, base: String::new(), anchor: None };
+    let mut view = View { text: String::new(), links: Vec::new(), has_script: false, scripts: Vec::new(), base: String::new(), anchor: None };
     push_text(&mut view.text, body, Style::Plain);
     view
 }
 
 /// `part` is what the URL has after its "#", as `--links` prints it.
 fn render(html: &str, part: &str) -> View {
-    let mut view = View { text: String::new(), links: Vec::new(), has_script: false, base: String::new(), anchor: None };
+    let mut view = View { text: String::new(), links: Vec::new(), has_script: false, scripts: Vec::new(), base: String::new(), anchor: None };
     let lower = html.to_ascii_lowercase();
     let mut open_link = None;
     // For each <svg> and <template> that is open, how much text and how many links came before it, and
@@ -861,7 +865,14 @@ fn render(html: &str, part: &str) -> View {
             .to_ascii_lowercase();
         match name.as_str() {
             "script" | "style" if !closing => {
-                view.has_script |= name == "script" && runs(tag);
+                if name == "script" && runs(tag) {
+                    view.has_script = true;
+                    let module = attribute(tag, "type").is_some_and(|kind| kind.trim().eq_ignore_ascii_case("module"));
+                    // What a <template> holds does not run, and neither does a fallback for old browsers.
+                    if hidden.is_empty() && (module || attribute(tag, "nomodule").is_none()) {
+                        view.scripts.extend(attribute(tag, "src"));
+                    }
+                }
                 at = lower[at..].find(&format!("</{name}")).map_or(html.len(), |end| at + end);
             }
             // Only in SVG does `/>` close the tag it is written in.
@@ -888,6 +899,13 @@ fn render(html: &str, part: &str) -> View {
                 }
             }
             "a" => close_link(&mut view, &mut open_link),
+            "link" if !closing && hidden.is_empty() => {
+                let rel = attribute(tag, "rel").unwrap_or_default().to_ascii_lowercase();
+                let preload = rel == "preload" && attribute(tag, "as").is_some_and(|what| what.eq_ignore_ascii_case("script"));
+                if rel == "modulepreload" || preload {
+                    view.scripts.extend(attribute(tag, "href"));
+                }
+            }
             "base" if view.base.is_empty() && hidden.is_empty() => {
                 view.base = attribute(tag, "href").unwrap_or_default();
             }
@@ -1090,10 +1108,7 @@ fn report(asked: &str, page: &Page, view: &View, scripts: &Scripts, mark: &str, 
             .match_indices('{')
             .filter_map(|(at, _)| Some((at, link_number(&full[start + at..], view.links.len())?.0)))
             .collect();
-        // As in browsers, links start from what <base> says. A long one could make each of them long.
-        let base = resolve(&page.url, view.base.trim());
-        let is_web = base.starts_with("https://") || base.starts_with("http://");
-        let base = if is_web && base.len() <= MAX_URL { &base } else { &page.url };
+        let base = &base_of(&page.url, &view.base);
         let most_links = MAX_LINK_LIST.max(want.max / 2).min(MAX_BYTES - text.len());
         let mut listed = 0;
         for (index, &(at, number)) in shown.iter().enumerate() {
@@ -1119,6 +1134,14 @@ fn report(asked: &str, page: &Page, view: &View, scripts: &Scripts, mark: &str, 
     out
 }
 
+/// What the page's links and scripts start from: as in browsers, what <base> says. A long one could make
+/// each of them long.
+fn base_of(url: &str, base: &str) -> String {
+    let base = resolve(url, base.trim());
+    let is_web = base.starts_with("https://") || base.starts_with("http://");
+    if is_web && base.len() <= MAX_URL { base } else { url.to_string() }
+}
+
 fn print(text: &str) -> Result<(), String> {
     // A reader that has seen enough may close the pipe, and that is fine.
     match io::stdout().write_all(text.as_bytes()).and_then(|()| io::stdout().flush()) {
@@ -1137,7 +1160,9 @@ fn run_scripts(page: &Page, part: &str, view: &mut View, ca_file: &str, started:
     if !view.has_script {
         return Ok(Scripts { ran: false, note: "the page has none".to_string(), goes: String::new() });
     }
-    let js::Outcome { html, mut note, goes } = js::run(&page.url, &page.body, &page.home, ca_file, started)?;
+    let base = base_of(&page.url, &view.base);
+    let scripts: Vec<String> = view.scripts.iter().map(|src| escape(&resolve(&base, src.trim()))).collect();
+    let js::Outcome { html, mut note, goes } = js::run(&page.url, &page.body, &scripts, &page.home, ca_file, started)?;
     let Some(html) = html else {
         note.push_str(", so this is the page without them");
         return Ok(Scripts { ran: false, note, goes });

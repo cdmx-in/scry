@@ -275,6 +275,8 @@ define('Response', Response);
 define('fetch', (input, init) => new Promise((resolve, reject) => {
   let request;
   try { request = new Request(input, init); } catch (e) { reject(e); return; }
+  // A page that a click may ask for later adds nothing to this one, so such a request is left unanswered.
+  if (/prefetch/i.test(request.headers.get('purpose') || '')) return;
   for (const name of request.headers.keys()) dropped(name);
   network.push(() => {
     if (request.signal.aborted) { reject(request.signal.reason); return; }
@@ -472,7 +474,7 @@ g.__load = (url, html) => {
     replaceState(state, title, u) { this.state = state; if (u != null) pageURL = new URL(String(u), pageURL.href); },
     back() {}, forward() {}, go() {},
   });
-  define('navigator', { userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36 scry', appVersion: '5.0', vendor: 'Google Inc.', platform: 'Linux x86_64', language: 'en-US', languages: ['en-US', 'en'], onLine: true, cookieEnabled: true, hardwareConcurrency: 1, maxTouchPoints: 0, doNotTrack: '1', webdriver: false, sendBeacon: () => true, clipboard: { writeText: () => Promise.resolve(), readText: () => Promise.resolve('') }, permissions: { query: () => Promise.resolve({ state: 'denied' }) } });
+  define('navigator', { userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36 scry', appVersion: '5.0', vendor: 'Google Inc.', platform: 'Linux x86_64', language: 'en-US', languages: ['en-US', 'en'], onLine: true, connection: { saveData: true, effectiveType: '4g' }, cookieEnabled: true, hardwareConcurrency: 1, maxTouchPoints: 0, doNotTrack: '1', webdriver: false, sendBeacon: () => true, clipboard: { writeText: () => Promise.resolve(), readText: () => Promise.resolve('') }, permissions: { query: () => Promise.resolve({ state: 'denied' }) } });
   define('localStorage', storage());
   define('sessionStorage', storage());
   define('matchMedia', matchMedia);
