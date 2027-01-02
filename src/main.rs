@@ -69,7 +69,7 @@ const TOTAL_SECS: u64 = 30;
 /// With steps to take, or a session: an app is slower to use than a page is to read.
 const APP_SECS: u64 = 90;
 static TOTAL: AtomicU64 = AtomicU64::new(TOTAL_SECS);
-const AGENT: &str = "scry/0.3.3 (+https://github.com/cdmx-in/scry)";
+const AGENT: &str = "scry/0.3.4 (+https://github.com/cdmx-in/scry)";
 
 struct Page {
     status: u32,

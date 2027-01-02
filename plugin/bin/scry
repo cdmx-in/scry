@@ -5,7 +5,7 @@
 set -euo pipefail
 
 die() { echo "scry: $*" >&2; exit 1; }
-version=0.3.3
+version=0.3.4
 system=$(uname -sm)
 case $system in
   "Linux x86_64") name=scry-x86_64-linux exe=scry ;;
