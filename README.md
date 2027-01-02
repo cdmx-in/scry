@@ -1,7 +1,7 @@
 <img src="docs/img/hero.svg" alt="Scry: see the web without a screen. A headless browser for AI agents." width="100%">
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.3.3-3fb950" alt="Version 0.3.3">
+  <img src="https://img.shields.io/badge/version-0.3.4-3fb950" alt="Version 0.3.4">
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-Apache_2.0-58a6ff" alt="Licence: Apache 2.0"></a>
   <img src="https://img.shields.io/badge/written_in-Rattle-a371f7" alt="Written in Rattle">
   <img src="https://img.shields.io/badge/Claude_Code-plugin-d97757" alt="Claude Code plugin">
@@ -11,7 +11,7 @@
 **Scry** is a headless browser for AI agents. Give it a URL and it prints the page as compact text with numbered links. It starts no JavaScript engine unless you ask for one with `--js`; the goal is to load pages faster and use less memory than [Obscura](https://github.com/h4ckf0r0day/obscura) on pages that need none.
 
 > [!IMPORTANT]
-> **Version 0.3.3** reads one page per call, on x86_64 Linux and Windows. With `--js` it runs a page's JavaScript, on Linux and WSL 2 only. It cannot click, fill forms or log in. The source here can, and runs scripts on native Windows too ([using an app](#using-an-app-steps-a-session-files)); that is not in a release yet.
+> **Version 0.3.4** reads one page per call, on x86_64 Linux and Windows. With `--js` it runs a page's JavaScript, on Linux, WSL 2 and native Windows. With `--do` and `--session` it can click, fill forms, log in and keep a session across calls ([using an app](#using-an-app-steps-a-session-files)).
 
 ## 🚀 Getting started with Claude Code
 
