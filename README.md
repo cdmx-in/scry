@@ -11,7 +11,7 @@
 **Scry** is a headless browser for AI agents. Give it a URL and it prints the page as compact text with numbered links. It starts no JavaScript engine unless you ask for one with `--js`; the goal is to load pages faster and use less memory than [Obscura](https://github.com/h4ckf0r0day/obscura) on pages that need none.
 
 > [!IMPORTANT]
-> **Version 0.3.4** reads one page per call, on x86_64 Linux and Windows. With `--js` it runs a page's JavaScript, on Linux and WSL 2 only. It cannot click, fill forms or log in. The source here can, and runs scripts on native Windows too ([using an app](#using-an-app-steps-a-session-files)); that is not in a release yet.
+> **Version 0.3.4** reads one page per call, on x86_64 Linux and Windows. With `--js` it runs a page's JavaScript, on Linux, WSL 2 and native Windows. With `--do` and `--session` it can click, fill forms, log in and keep a session across calls ([using an app](#using-an-app-steps-a-session-files)).
 
 ## 🚀 Getting started with Claude Code
 
